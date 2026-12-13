@@ -1,0 +1,383 @@
+// FILE: src/core/enemies.js
+// Pure enemy simulation for LANTERNFALL.
+// No three.js, no DOM, no Math.random — every random draw comes from the rng
+// passed in by the caller (rng() -> float in [0,1)).
+// Every function returns NEW objects; inputs are never mutated.
+
+import { add, sub, scale, norm, len, dist } from './vec.js';
+
+/** Time a non-lethal hit staggers an enemy for (spec: 0.3 s). */
+const STAGGER_TIME = 0.3;
+/** Moths fly at 3 m/s and hit at 0.5 m (spec). */
+const MOTH_SPEED = 3.0;
+const MOTH_HIT_DIST = 0.5;
+/** Sideways sine wobble: amplitude 0.6 m, phase from e.t and e.id. */
+const MOTH_WOBBLE_AMP = 0.6;
+const MOTH_WOBBLE_FREQ = 6.0;
+/** Burn pushes a Hollow 2 m away from the player (spec). */
+const BURN_PUSH = 2.0;
+/** Waypoint arrival tolerance for the lamplighter's scripted path. */
+const WAYPOINT_EPS = 0.05;
+
+/**
+ * Exact type table from the spec. `reach`/`windup`/`recover` are ground melee
+ * timings; wailers never move so they have no speed.
+ */
+export const ENEMY_TYPES = {
+  hollow: { hp: 2, speed: 1.4, reach: 1.6, windup: 0.6, recover: 0.9, dmg: 10, drop: 0.7, dropSize: 10 },
+  lurker: { hp: 1, speed: 3.0, reach: 1.6, windup: 0.55, recover: 0.7, dmg: 8, drop: 0.5, dropSize: 10 },
+  wailer: { hp: 3, inhale: 1.0, rest: 4.5, drop: 1, dropSize: 25 },
+  moth: { hp: 1, speed: 3.0, dmg: 2, drop: 0, dropSize: 0 },
+  lamplighter: { hp: 1, speed: 1.2, drop: 0, dropSize: 0 },
+  // claude: the Foreman carries a lit lamp (a lit zone that slows nearby hollows); shoot the lamp and he rushes.
+  // claude: the Shade: moves only in the dark, freezes in light, and can only be hurt while lit.
+  shade: { hp: 3, speed: 2.6, reach: 1.5, windup: 0.5, recover: 0.8, dmg: 10, drop: 0.6, dropSize: 15 },
+  foreman: { hp: 10, speed: 0.9, reach: 1.9, windup: 0.8, recover: 1.0, dmg: 18, drop: 1, dropSize: 40, lampRadius: 5 },
+};
+
+/** Assumption: an unknown type falls back to the hollow table. */
+function typeDef(type) {
+  return ENEMY_TYPES[type] || ENEMY_TYPES.hollow;
+}
+
+/** Stable per-enemy phase for the moth wobble (ids may be numbers or strings). */
+function idPhase(id) {
+  if (typeof id === 'number' && Number.isFinite(id)) return id * 1.37;
+  const s = String(id == null ? '' : id);
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 100003;
+  return h * 0.017;
+}
+
+/** Ground-plane speed multiplier: lit 0.6, dark 1.0, dark + guttering 1.8. */
+function speedMul(lit, guttering) {
+  if (lit) return 0.6;
+  return guttering ? 1.8 : 1.0;
+}
+
+/** Horizontal (x/z) distance between two points. */
+function groundDist(a, b) {
+  const dx = a[0] - b[0];
+  const dz = a[2] - b[2];
+  return Math.sqrt(dx * dx + dz * dz);
+}
+
+/** Unit vector perpendicular to `dir` on the horizontal plane ([0,0,0] if degenerate). */
+function lateral(dir) {
+  // cross(dir, up) with up = [0,1,0] -> [dir.z * 1 - 0, 0, -dir.x]
+  const v = [dir[2], 0, -dir[0]];
+  const l = len(v);
+  return l > 1e-9 ? scale(v, 1 / l) : [1, 0, 0];
+}
+
+/**
+ * Create an enemy record.
+ * @param {number|string} id
+ * @param {'hollow'|'lurker'|'wailer'|'moth'|'lamplighter'} type
+ * @param {{pos:[number,number,number], path?:[[number,number,number]...], delay?:number}} def
+ * @returns {{id,type,hp,pos,state,t,def,alive,lit,windup,wp}}
+ */
+export function spawnEnemy(id, type, def) {
+  const d = typeDef(type);
+  const pos = (def && def.pos) ? [def.pos[0], def.pos[1], def.pos[2]] : [0, 0, 0];
+  return {
+    id,
+    type,
+    hp: d.hp,
+    pos,
+    state: 'waiting',
+    t: 0,
+    def: {
+      pos: [pos[0], pos[1], pos[2]],
+      path: def && def.path ? def.path.map((p) => [p[0], p[1], p[2]]) : null,
+      delay: def && typeof def.delay === 'number' ? def.delay : 0,
+      groundY: def && typeof def.groundY === 'number' ? def.groundY : null, // claude: floor height at the stop
+    },
+    alive: true,
+    lit: false,
+    windup: 0,
+    /** Index of the next lamplighter waypoint (unused by other types). */
+    wp: 0,
+  };
+}
+
+/**
+ * Advance one enemy.
+ * @param {object} e enemy record
+ * @param {number} dt seconds
+ * @param {{playerPos:[number,number,number], isLit:(p:[number,number,number])=>boolean,
+ *          guttering:boolean, exposed:boolean, rng:()=>number}} world
+ * @returns {{enemy:object, events:object[]}}
+ */
+export function updateEnemy(e, dt, world) {
+  if (!e || !e.alive) return { enemy: e, events: [] };
+
+  const def = typeDef(e.type);
+  const w = world || {};
+  const playerPos = w.playerPos || [0, 0, 0];
+  // Assumption: `exposed` defaults to true when the caller omits it.
+  const exposed = w.exposed === undefined ? true : !!w.exposed;
+  const guttering = !!w.guttering;
+
+  const n = { ...e, pos: [e.pos[0], e.pos[1], e.pos[2]] };
+  n.lit = typeof w.isLit === 'function' ? !!w.isLit(n.pos) : false;
+
+  const events = [];
+  const t = e.t + dt; // time accumulated this frame before any state change
+
+  switch (n.state) {
+    case 'waiting': {
+      const delay = (e.def && e.def.delay) || 0;
+      if (t >= delay) {
+        n.state = n.type === 'wailer' ? 'inhale' : n.type === 'moth' ? 'flutter'
+          : n.type === 'lamplighter' ? 'walk' : 'approach';
+        n.t = 0;
+      } else {
+        n.t = t;
+      }
+      break;
+    }
+
+    case 'approach': {
+      const speed = (def.speed || 0) * (n.type === 'foreman' ? (n.lampBroken ? 2.4 : 0.8) : n.type === 'shade' ? (n.lit ? 0 : (guttering ? 1.4 : 1)) : speedMul(n.lit, guttering));
+      const d = groundDist(n.pos, playerPos);
+      if (d <= (def.reach || 1.6)) {
+        n.state = 'windup';
+        n.t = 0;
+        n.windup = 0;
+      } else if (d > 1e-6) {
+        const step = scale(norm([playerPos[0] - n.pos[0], 0, playerPos[2] - n.pos[2]]), speed * dt);
+        // claude: settle onto the floor: lurkers drop from ceilings fast, hollows rise out of water slowly
+        let y = n.pos[1];
+        const gy = e.def && e.def.groundY;
+        if (gy != null && y !== gy) {
+          const v = (y > gy ? (n.type === 'lurker' ? 6 : 3) : 0.8) * dt;
+          y = y > gy ? Math.max(gy, y - v) : Math.min(gy, y + v);
+        }
+        n.pos = [n.pos[0] + step[0], y, n.pos[2] + step[2]];
+        n.t = t;
+      } else {
+        n.t = t;
+      }
+      break;
+    }
+
+    case 'windup': {
+      const wt = def.windup || 0.5;
+      n.windup = (n.type === 'shade' && n.lit) ? (n.windup || 0) : Math.min(1, (n.windup || 0) + dt / wt); // claude: a lit shade freezes mid-reach
+      if (n.windup >= 1) {
+        if (exposed) {
+          events.push({ type: 'claw', id: n.id, dmg: def.dmg || 0 });
+          n.state = 'recover';
+          n.t = 0;
+          n.windup = 0;
+        } else {
+          // Waiting at the cart edge: hold the telegraph at 1 until the player pops up.
+          n.windup = 1;
+          n.t = t;
+        }
+      } else {
+        n.t = t;
+      }
+      break;
+    }
+
+    case 'recover': {
+      if (t >= (def.recover || 0.8)) {
+        n.state = 'windup';
+        n.t = 0;
+        n.windup = 0;
+      } else {
+        n.t = t;
+      }
+      break;
+    }
+
+    case 'stagger': {
+      if (t >= STAGGER_TIME) {
+        n.state = 'approach';
+        n.t = 0;
+        n.windup = 0;
+      } else {
+        n.t = t;
+      }
+      break;
+    }
+
+    case 'inhale': {
+      const it = def.inhale || 1.0;
+      n.windup = Math.min(1, (n.windup || 0) + dt / it);
+      if (n.windup >= 1) {
+        events.push({ type: 'spit', id: n.id, from: [n.pos[0], n.pos[1], n.pos[2]] });
+        n.state = 'rest';
+        n.t = 0;
+        n.windup = 0;
+      } else {
+        n.t = t;
+      }
+      break;
+    }
+
+    case 'rest': {
+      if (t >= (def.rest || 2.0)) {
+        n.state = 'inhale';
+        n.t = 0;
+        n.windup = 0;
+      } else {
+        n.t = t;
+      }
+      break;
+    }
+
+    case 'flutter': {
+      const toPlayer = sub(playerPos, n.pos);
+      const d = len(toPlayer);
+      if (d <= MOTH_HIT_DIST) {
+        events.push({ type: 'mothHit', id: n.id, dmg: def.dmg || 2 });
+        n.alive = false;
+        n.t = t;
+        break;
+      }
+      const dir = norm(toPlayer);
+      const perp = lateral(dir);
+      // Lateral velocity is the derivative of the wobble, so the displacement
+      // amplitude stays exactly MOTH_WOBBLE_AMP metres.
+      const latSpeed = MOTH_WOBBLE_AMP * MOTH_WOBBLE_FREQ *
+        Math.cos(t * MOTH_WOBBLE_FREQ + idPhase(n.id));
+      const step = add(scale(dir, MOTH_SPEED * dt), scale(perp, latSpeed * dt));
+      n.pos = add(n.pos, step);
+      n.t = t;
+      break;
+    }
+
+    case 'walk': {
+      const path = (e.def && e.def.path) || null;
+      if (!path || path.length === 0) {
+        // Assumption: a lamplighter with no scripted path drifts toward the cart
+        // on the ground plane and vanishes once it reaches it.
+        const d = groundDist(n.pos, playerPos);
+        if (d <= 1.5) {
+          events.push({ type: 'vanished', id: n.id });
+          n.alive = false;
+        } else {
+          const step = scale(norm([playerPos[0] - n.pos[0], 0, playerPos[2] - n.pos[2]]), (def.speed || 1.2) * dt);
+          n.pos = [n.pos[0] + step[0], n.pos[1], n.pos[2] + step[2]];
+        }
+        n.t = t;
+        break;
+      }
+      let wp = e.wp || 0;
+      let pos = [n.pos[0], n.pos[1], n.pos[2]];
+      let remaining = (def.speed || 1.2) * dt;
+      while (remaining > 0 && wp < path.length) {
+        const target = path[wp];
+        const d = dist(pos, target);
+        if (d <= remaining || d <= WAYPOINT_EPS) {
+          pos = [target[0], target[1], target[2]];
+          remaining -= d;
+          wp += 1;
+        } else {
+          pos = add(pos, scale(norm(sub(target, pos)), remaining));
+          remaining = 0;
+        }
+      }
+      if (wp >= path.length) {
+        events.push({ type: 'vanished', id: n.id });
+        n.alive = false;
+      }
+      n.pos = pos;
+      n.wp = wp;
+      n.t = t;
+      break;
+    }
+
+    default: {
+      // Unknown state: keep counting time so nothing wedges.
+      n.t = t;
+      break;
+    }
+  }
+
+  return { enemy: n, events };
+}
+
+/**
+ * Bullet hit on an enemy.
+ * @param {object} e
+ * @param {'head'|'body'} zone (ignored for moths and lamplighters)
+ * @param {()=>number} rng
+ * @returns {{enemy:object, events:object[]}}
+ */
+export function hitEnemy(e, zone, rng) {
+  if (!e || !e.alive) return { enemy: e, events: [] };
+
+  const def = typeDef(e.type);
+  const rand = typeof rng === 'function' ? rng : () => 0;
+
+  if (e.type === 'lamplighter') {
+    return {
+      enemy: { ...e, alive: false },
+      events: [{ type: 'innocentHit', id: e.id }],
+    };
+  }
+
+  if (e.type === 'foreman' && zone === 'lamp') {
+    if (e.lampBroken) return { enemy: e, events: [] };
+    return { enemy: { ...e, lampBroken: true, state: 'stagger', t: 0, windup: 0 },
+      events: [{ type: 'lampBroken', id: e.id, pos: [e.pos[0], e.pos[1] + 1.6, e.pos[2]] }] };
+  }
+  if (e.type === 'shade' && !e.lit) return { enemy: e, events: [{ type: 'passThrough', id: e.id }] };
+  const headshot = zone === 'head';
+  const hp = headshot ? (e.type === 'foreman' ? e.hp - 3 : 0) : e.hp - 1;
+  const n = { ...e, hp };
+
+  if (hp <= 0) {
+    n.alive = false;
+    const drop = rand() < (def.drop || 0) ? (def.dropSize || 0) : 0;
+    return {
+      enemy: n,
+      events: [{ type: 'killed', id: e.id, headshot: !!headshot, pos: [e.pos[0], e.pos[1], e.pos[2]], drop }],
+    };
+  }
+
+  n.state = 'stagger';
+  n.t = 0;
+  n.windup = 0;
+  return { enemy: n, events: [{ type: 'hurt', id: e.id }] };
+}
+
+/**
+ * Flare burn: 1 damage, stagger, and a 2 m shove away from the player on x/z.
+ * Lamplighters are immune (shooting one is the penalty, burning one does nothing).
+ * @param {object} e
+ * @param {[number,number,number]} playerPos
+ * @returns {{enemy:object, events:object[]}}
+ */
+export function burnEnemy(e, playerPos) {
+  if (!e || !e.alive) return { enemy: e, events: [] };
+  if (e.type === 'lamplighter') return { enemy: e, events: [] };
+
+  const def = typeDef(e.type);
+  const hp = e.hp - 1;
+  const n = { ...e, hp };
+
+  const away = [n.pos[0] - playerPos[0], 0, n.pos[2] - playerPos[2]];
+  const l = len(away);
+  const dir = l > 1e-6 ? scale(away, 1 / l) : [0, 0, 1];
+  n.pos = [n.pos[0] + dir[0] * BURN_PUSH, n.pos[1], n.pos[2] + dir[2] * BURN_PUSH];
+  n.windup = 0;
+
+  if (hp <= 0) {
+    n.alive = false;
+    // Burn deaths don't roll the rng: only guaranteed drops (chance 1) drop oil.
+    const drop = (def.drop || 0) >= 1 ? (def.dropSize || 0) : 0;
+    return {
+      enemy: n,
+      events: [{ type: 'killed', id: e.id, headshot: false, pos: [n.pos[0], n.pos[1], n.pos[2]], drop }],
+    };
+  }
+
+  n.state = 'stagger';
+  n.t = 0;
+  return { enemy: n, events: [{ type: 'hurt', id: e.id }] };
+}

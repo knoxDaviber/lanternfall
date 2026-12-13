@@ -1,0 +1,822 @@
+/* ============================================================================
+   LANTERNFALL — ui.css
+   Styles every class emitted by src/ui/hud.js and src/ui/screens.js.
+   Palette and mood per assets/STYLE.md: bone #d9cfbf on near-black #05070a,
+   amber #ffae3b for live values, oxblood #7a1712 for danger, brass #b08d57
+   for the ironmongery (rounds, candle holder).
+
+   House rules honoured here: no border-radius except true circles (crosshair
+   ring, ammo rounds), no box-shadow, no gradients, no backdrop-filter, no
+   glassmorphism, no emoji. Transitions are opacity only.
+
+   ASSUMPTIONS (flagged, not invented):
+   - #ui is the full-viewport container created by main.js and is the `root`
+     passed to createHud() / createScreens(). It is styled here so HUD nodes
+     (position:absolute) and the screen layer (position:fixed) both anchor to it.
+   - An inline SVG carrying <filter id="grain"> (feTurbulence + feColorMatrix)
+     exists in the document; the screen layer's ::before references it.
+   - STYLE.md asks for the grain at mix-blend-mode: multiply. Multiply over
+     #05070a crushes to flat black and the texture disappears, so the overlay is
+     composited normally at opacity .07 (inside the 6-10% band STYLE.md allows).
+   - hud.js writes inline styles for the oil fill height, the candle stick
+     height, the flame's bottom offset and the crosshair transform. Nothing here
+     uses !important on those properties, and no transform is used for centring
+     the crosshair, because the JS transform would be clobbered.
+   - Elements toggled with the `hidden` property (clock, combo, reload hint,
+     banner sub, crosshair) are forced to display:none so flex/grid display
+     rules below cannot resurrect them.
+   ========================================================================== */
+
+@font-face { font-family: 'UnifrakturMaguntia'; src: url('assets/fonts/UnifrakturMaguntia-Book.ttf') format('truetype'); font-style: normal; font-display: swap; }
+@font-face { font-family: 'IM Fell English'; src: url('assets/fonts/IMFeENrm28P.ttf') format('truetype'); font-style: normal; font-display: swap; }
+@font-face { font-family: 'IM Fell English'; src: url('assets/fonts/IMFeENit28P.ttf') format('truetype'); font-style: italic; font-display: swap; }
+@font-face { font-family: 'IM Fell English SC'; src: url('assets/fonts/IMFeENsc28P.ttf') format('truetype'); font-style: normal; font-display: swap; }
+
+:root {
+  --lf-void: #05070a;
+  --lf-bone: #d9cfbf;
+  --lf-amber: #ffae3b;
+  --lf-oxblood: #7a1712;
+  --lf-brass: #b08d57;
+  --lf-rule: rgba(217, 207, 191, .4);
+  --lf-margin: 28px;
+  --lf-serif: 'IM Fell English', Georgia, serif;
+  --lf-sc: 'IM Fell English SC', Georgia, serif;
+  --lf-black: 'UnifrakturMaguntia', Georgia, serif;
+}
+
+[hidden] { display: none !important; }
+
+/* ---------------------------------------------------------------- root ---- */
+
+#ui {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--lf-bone);
+  font-family: var(--lf-serif);
+  font-size: 15px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+.lf-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity .25s ease;
+}
+
+.lf-hud--off {
+  opacity: 0;
+}
+
+/* ---------------------------------------------------------- chapter ------- */
+
+.lf-chapter {
+  position: absolute;
+  top: var(--lf-margin);
+  left: var(--lf-margin);
+  max-width: 42ch;
+  font-family: var(--lf-sc);
+  font-size: 13px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: rgba(217, 207, 191, .55);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9);
+}
+
+/* ------------------------------------------------------- stop clock ------- */
+
+.lf-clock {
+  position: absolute;
+  top: var(--lf-margin);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.lf-candle {
+  position: relative;
+  width: 10px;
+  height: 60px; /* full length; JS shrinks .lf-candle-stick as time burns down */
+}
+
+.lf-candle-stick {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 10px;
+  height: 60px;
+  background: var(--lf-bone);
+  opacity: .82;
+}
+
+.lf-candle-flame {
+  position: absolute;
+  left: 50%;
+  bottom: 60px;
+  width: 7px;
+  height: 11px;
+  margin-left: -3.5px;
+  border-radius: 50% 50% 45% 45%;
+  background: var(--lf-amber);
+  opacity: .95;
+  animation: lf-flame-flicker 2.4s ease-in-out infinite;
+}
+
+.lf-clock-secs {
+  font-family: var(--lf-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  letter-spacing: .06em;
+  color: var(--lf-amber);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9);
+}
+
+/* --------------------------------------------------- score and combo ------ */
+
+.lf-score {
+  position: absolute;
+  top: var(--lf-margin);
+  right: var(--lf-margin);
+  text-align: right;
+}
+
+.lf-score-no {
+  font-family: var(--lf-sc);
+  font-size: 14px;
+  letter-spacing: .12em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(217, 207, 191, .8);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9);
+}
+
+.lf-combo {
+  margin-top: 4px;
+  font-family: var(--lf-sc);
+  font-size: 17px;
+  letter-spacing: .12em;
+  font-variant-numeric: tabular-nums;
+  color: var(--lf-amber);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9);
+}
+
+/* ------------------------------------------------------------- oil -------- */
+
+.lf-oil {
+  position: absolute;
+  bottom: var(--lf-margin);
+  left: var(--lf-margin);
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.lf-oil-tube {
+  position: relative;
+  width: 9px;
+  height: 132px;
+  border: 1px solid var(--lf-rule);
+  background: rgba(217, 207, 191, .04);
+}
+
+.lf-oil-fill {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 0; /* written by hud.js */
+  background: var(--lf-amber);
+  opacity: .9;
+}
+
+.lf-oil-tube--low {
+  border-color: rgba(122, 23, 18, .8);
+}
+
+.lf-oil-tube--low .lf-oil-fill {
+  background: var(--lf-oxblood);
+  animation: lf-gutter-pulse 1.1s ease-in-out infinite;
+}
+
+.lf-oil-tube--low .lf-oil-label {
+  color: var(--lf-oxblood);
+  animation: lf-gutter-pulse 1.1s ease-in-out infinite;
+}
+
+.lf-oil-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 1px;
+}
+
+.lf-oil-label {
+  font-family: var(--lf-sc);
+  font-size: 11px;
+  letter-spacing: .12em;
+  color: rgba(217, 207, 191, .55);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9);
+}
+
+.lf-oil-oz {
+  font-family: var(--lf-serif);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--lf-amber);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9);
+}
+
+.lf-oil-pops {
+  position: absolute;
+  left: 22px;
+  bottom: 100%;
+  width: 120px;
+}
+
+.lf-oil-pop {
+  font-family: var(--lf-serif);
+  font-size: 13px;
+  color: var(--lf-amber);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9);
+  animation: lf-oil-pop 1.1s ease-out both;
+}
+
+/* ------------------------------------------------------------- ammo ------- */
+
+.lf-ammo {
+  position: absolute;
+  bottom: var(--lf-margin);
+  right: var(--lf-margin);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.lf-rounds {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.lf-round {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid var(--lf-brass);
+  background: var(--lf-brass);
+  opacity: 1;
+  transition: opacity .25s ease;
+}
+
+.lf-round--spent {
+  background: transparent;
+  opacity: .35;
+}
+
+.lf-reload {
+  font-family: var(--lf-sc);
+  font-size: 11px;
+  letter-spacing: .12em;
+  color: rgba(217, 207, 191, .6);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9);
+}
+
+/* ------------------------------------------------------------ banners ----- */
+
+.lf-banner {
+  position: absolute;
+  top: 38%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 80vw;
+  text-align: center;
+  opacity: 0;
+  transition: opacity .25s ease;
+}
+
+.lf-banner.on { opacity: 1; }
+
+.lf-banner-main {
+  font-family: var(--lf-black);
+  font-size: 54px;
+  line-height: 1.05;
+  letter-spacing: .01em;
+  color: var(--lf-bone);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9), 0 -1px 0 rgba(255, 240, 220, .06);
+}
+
+.lf-banner-sub {
+  margin-top: 6px;
+  font-family: var(--lf-sc);
+  font-size: 13px;
+  letter-spacing: .12em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(217, 207, 191, .6);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9);
+}
+
+.lf-banner--engage .lf-banner-main { color: var(--lf-amber); }
+.lf-banner--clear .lf-banner-main { color: var(--lf-bone); }
+.lf-banner--danger .lf-banner-main { color: var(--lf-oxblood); }
+
+/* ------------------------------------------------------ headshot mark ----- */
+
+.lf-head {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, 44px);
+  font-family: var(--lf-sc);
+  font-size: 18px;
+  letter-spacing: .12em;
+  color: var(--lf-amber);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9);
+  opacity: 0;
+  transition: opacity .25s ease;
+}
+
+.lf-head.on { opacity: 1; }
+
+/* ---------------------------------------------------------- crosshair ----- */
+/* hud.js sets cross.style.transform = translate(xpx,ypx) translate(-50%,-50%),
+   so the element sits at the viewport origin and carries no CSS transform. */
+
+.lf-cross {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 50;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+  opacity: .85;
+  transition: opacity .25s ease;
+}
+
+.lf-cross-ring {
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(217, 207, 191, .55);
+  border-radius: 50%;
+}
+
+.lf-cross-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 2px;
+  margin: -1px 0 0 -1px;
+  border-radius: 50%;
+  background: var(--lf-amber);
+}
+
+.lf-cross--dim { opacity: .3; }
+
+/* -------------------------------------------------------------- keyframes -- */
+
+@keyframes lf-gutter-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .3; }
+}
+
+@keyframes lf-flame-flicker {
+  0%, 100% { opacity: .95; }
+  42% { opacity: .78; }
+  63% { opacity: 1; }
+  81% { opacity: .85; }
+}
+
+@keyframes lf-oil-pop {
+  0% { opacity: 0; }
+  18% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* ==========================================================================
+   SCREENS — src/ui/screens.js
+   ========================================================================== */
+
+.lf-scr-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  overflow-y: auto;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  background: var(--lf-void);
+  color: var(--lf-bone);
+  font-family: var(--lf-serif);
+  transition: opacity .6s ease, visibility 0s linear .6s;
+}
+
+.lf-scr-layer--on {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity .6s ease, visibility 0s linear 0s;
+}
+
+/* paper grain over the whole layer */
+.lf-scr-layer::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  filter: url(#grain);
+  opacity: .07;
+  pointer-events: none;
+}
+
+.lf-scr-page {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 46rem;
+  padding: 96px var(--lf-margin) 72px;
+  text-align: left;
+}
+
+/* ------------------------------------------------------------ title ------- */
+
+.lf-scr-title-wrap {
+  position: relative;
+  display: block;
+}
+
+.lf-scr-title {
+  margin: 0;
+  font-family: var(--lf-black);
+  font-weight: 400;
+  font-size: 76px;
+  line-height: 1;
+  color: var(--lf-bone);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9), 0 -1px 0 rgba(255, 240, 220, .06);
+}
+
+.lf-scr-title-ghost {
+  position: absolute;
+  top: 1px;
+  left: 2px;
+  z-index: -1;
+  color: var(--lf-oxblood);
+  text-shadow: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+.lf-scr-kicker {
+  margin: 14px 0 22px;
+  font-family: var(--lf-sc);
+  font-size: 13px;
+  letter-spacing: .12em;
+  color: rgba(217, 207, 191, .6);
+}
+
+.lf-scr-rule {
+  width: 100%;
+  height: 1px;
+  margin: 22px 0;
+  background: var(--lf-rule);
+}
+
+.lf-scr-notice {
+  margin: 0 0 30px;
+  font-style: italic;
+  color: rgba(217, 207, 191, .85);
+}
+
+.lf-scr-notice-line {
+  margin: 0 0 4px;
+  line-height: 1.35;
+}
+
+/* ------------------------------------------------------------- menu ------- */
+
+.lf-scr-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 26px 0;
+  padding-left: 1.1em; /* room for the absolutely placed › marker */
+}
+
+.lf-scr-link {
+  position: relative;
+  display: inline-block;
+  font-family: var(--lf-serif);
+  font-size: 17px;
+  color: var(--lf-bone);
+  text-decoration: none;
+  cursor: pointer;
+  transition: opacity .25s ease;
+}
+
+.lf-scr-link::before {
+  content: '\203A'; /* › */
+  position: absolute;
+  left: -1.1em;
+  top: 0;
+  color: var(--lf-amber);
+  opacity: 0;
+  transition: opacity .25s ease;
+}
+
+.lf-scr-link:hover,
+.lf-scr-link:focus,
+.lf-scr-link:focus-visible {
+  color: var(--lf-amber);
+  text-decoration: none;
+  outline: none;
+}
+
+.lf-scr-link:hover::before,
+.lf-scr-link:focus::before,
+.lf-scr-link:focus-visible::before {
+  opacity: 1;
+}
+
+.lf-scr-link:focus-visible {
+  outline: 1px dotted var(--lf-bone);
+  outline-offset: 3px;
+}
+
+.lf-scr-controls {
+  margin: 30px 0 0;
+  max-width: 52ch;
+  font-family: var(--lf-sc);
+  font-size: 12px;
+  letter-spacing: .12em;
+  line-height: 1.7;
+  color: rgba(217, 207, 191, .55);
+}
+
+/* ------------------------------------------------------------ heading ----- */
+
+.lf-scr-heading {
+  margin: 0;
+  font-family: var(--lf-black);
+  font-weight: 400;
+  font-size: 40px;
+  line-height: 1.1;
+  color: var(--lf-bone);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9), 0 -1px 0 rgba(255, 240, 220, .06);
+}
+
+.lf-scr-heading--danger {
+  color: var(--lf-oxblood);
+}
+
+/* ------------------------------------------------------------- table ------ */
+
+.lf-scr-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0 26px;
+  font-family: var(--lf-serif);
+}
+
+.lf-scr-th {
+  padding: 0 12px 8px 0;
+  border-bottom: 1px solid var(--lf-rule);
+  background: none;
+  font-family: var(--lf-sc);
+  font-weight: 400;
+  font-size: 12px;
+  letter-spacing: .12em;
+  text-align: left;
+  color: rgba(217, 207, 191, .55);
+}
+
+.lf-scr-tr--head .lf-scr-th {
+  border-bottom: 1px solid rgba(217, 207, 191, .7);
+}
+
+.lf-scr-td {
+  padding: 9px 12px 9px 0;
+  border-bottom: 1px solid var(--lf-rule);
+  vertical-align: top;
+  color: var(--lf-bone);
+}
+
+.lf-scr-td--no {
+  width: 3.5rem;
+  font-family: var(--lf-sc);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .08em;
+  color: rgba(217, 207, 191, .6);
+}
+
+.lf-scr-td--name { width: auto; }
+
+.lf-scr-td--best {
+  width: 8rem;
+  text-align: right;
+  padding-right: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--lf-amber);
+}
+
+.lf-scr-td--best > span:not([class]) {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .06em;
+}
+
+.lf-scr-tr--click { cursor: pointer; }
+
+.lf-scr-tr--click:hover .lf-scr-td {
+  background: rgba(255, 174, 59, .06);
+}
+
+.lf-scr-tr--sealed {
+  opacity: .35;
+  cursor: default;
+}
+
+.lf-scr-sub {
+  display: block;
+  margin-top: 2px;
+  font-style: italic;
+  font-size: 13px;
+  color: rgba(217, 207, 191, .6);
+}
+
+/* ------------------------------------------------------------- ledger ----- */
+
+.lf-scr-ledger {
+  margin: 6px 0 26px;
+  max-width: 30rem;
+}
+
+.lf-scr-row {
+  display: flex;
+  align-items: baseline;
+  gap: .6em;
+  padding: 7px 0 6px;
+  border-bottom: 1px solid var(--lf-rule);
+}
+
+.lf-scr-row-label {
+  font-family: var(--lf-sc);
+  font-size: 12px;
+  letter-spacing: .12em;
+  color: rgba(217, 207, 191, .6);
+  white-space: nowrap;
+}
+
+/* dotted leader between label and value */
+.lf-scr-row-label::after {
+  content: '';
+  display: inline-block;
+  width: 100%;
+  min-width: 2rem;
+  margin-left: .5em;
+  border-bottom: 1px dotted rgba(217, 207, 191, .3);
+  vertical-align: baseline;
+}
+
+.lf-scr-row-value {
+  margin-left: auto;
+  font-family: var(--lf-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  letter-spacing: .04em;
+  color: var(--lf-amber);
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------- rank ----- */
+
+.lf-scr-rank-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  margin: 10px 0 26px;
+}
+
+.lf-scr-rank-label {
+  font-family: var(--lf-sc);
+  font-size: 12px;
+  letter-spacing: .12em;
+  color: rgba(217, 207, 191, .6);
+}
+
+.lf-scr-rank {
+  font-family: var(--lf-black);
+  font-weight: 400;
+  font-size: 140px;
+  line-height: .8;
+  color: var(--lf-amber);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9), 0 -1px 0 rgba(255, 240, 220, .06);
+}
+
+/* ------------------------------------------------- notes, close, foot ----- */
+
+.lf-scr-note {
+  margin: 6px 0 18px;
+  max-width: 44ch;
+  font-style: italic;
+  font-size: 14px;
+  color: rgba(217, 207, 191, .55);
+}
+
+.lf-scr-close {
+  margin: 10px 0 24px;
+  font-family: var(--lf-black);
+  font-weight: 400;
+  font-size: 26px;
+  line-height: 1.2;
+  color: rgba(217, 207, 191, .7);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .9);
+}
+
+.lf-scr-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 22px;
+  margin-top: 30px;
+  padding-top: 14px;
+  border-top: 1px solid var(--lf-rule);
+}
+
+/* --------------------------------------------------------- small print ---- */
+
+@media (max-width: 720px) {
+  .lf-scr-page { padding-top: 56px; }
+  .lf-scr-title { font-size: 52px; }
+  .lf-scr-rank { font-size: 96px; }
+  .lf-banner-main { font-size: 38px; }
+  .lf-oil-tube { height: 96px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lf-candle-flame,
+  .lf-oil-tube--low .lf-oil-fill,
+  .lf-oil-tube--low .lf-oil-label { animation: none; }
+  .lf-scr-layer,
+  .lf-banner,
+  .lf-head,
+  .lf-cross,
+  .lf-round,
+  .lf-scr-link,
+  .lf-scr-link::before { transition-duration: .01s; }
+}
+
+/* ---------------------------------------------- chapter documents (claude) -- */
+.lf-scr-doc { max-width: 620px; }
+.lf-scr-doc-body { margin: 8px 0 26px; }
+.lf-scr-doc-line { margin: 0 0 .7em; font-size: 20px; line-height: 1.5; color: var(--lf-bone); }
+.lf-scr-doc--letter .lf-scr-doc-line, .lf-scr-doc--page .lf-scr-doc-line { font-style: italic; }
+.lf-scr-doc--telegram .lf-scr-doc-line { font-family: var(--lf-sc); font-size: 17px; letter-spacing: .14em; }
+.lf-scr-doc--ledger .lf-scr-doc-line { font-variant-numeric: oldstyle-nums tabular-nums; border-bottom: 1px solid var(--lf-rule); padding-bottom: .35em; }
+.lf-scr-doc-signed { margin: 0 0 30px; text-align: right; font-style: italic; color: rgba(217, 207, 191, .7); }
+
+/* --------------------------------------------------- one-time hints (claude) -- */
+.lf-hint {
+  position: fixed; left: 50%; bottom: 12vh; transform: translateX(-50%);
+  max-width: 52ch; text-align: center;
+  font-family: var(--lf-body, 'IM Fell English', Georgia, serif); font-style: italic; font-size: 19px;
+  color: var(--lf-bone); text-shadow: 0 1px 0 rgba(0, 0, 0, .9), 0 0 12px rgba(0, 0, 0, .9);
+  opacity: 0; transition: opacity .5s ease; pointer-events: none; z-index: 30;
+}
+.lf-hint.on { opacity: .92; }
+
+/* title floats over the drifting town (claude) */
+.lf-scr-layer[data-screen="title"], .lf-scr-layer[data-screen="chapters"] { background: rgba(5, 7, 10, .45); }
+
+/* buckshot counter (claude) */
+.lf-buck { position: fixed; right: 28px; bottom: 58px; font-family: var(--lf-sc); font-size: 14px; letter-spacing: .12em; color: #c8433a; text-shadow: 0 1px 0 rgba(0,0,0,.9); pointer-events: none; }
+
+/* settings options (claude) */
+.lf-scr-row-value .lf-scr-opt { margin-left: 1.1em; font-size: 16px; color: rgba(217, 207, 191, .5); }
+.lf-scr-row-value .lf-scr-opt--on { color: var(--lf-amber); }
+
+/* floating kill scores (claude) */
+.lf-pops { position: fixed; inset: 0; pointer-events: none; z-index: 20; }
+.lf-pop { position: absolute; transform: translate(-50%, -50%); font-family: var(--lf-sc); font-size: 15px; letter-spacing: .1em;
+  color: var(--lf-bone); text-shadow: 0 1px 0 rgba(0,0,0,.9), 0 0 8px rgba(0,0,0,.8); animation: lf-pop-rise .9s ease-out forwards; }
+.lf-pop--head { color: var(--lf-amber); font-size: 17px; }
+@keyframes lf-pop-rise { from { opacity: 1; margin-top: 0; } to { opacity: 0; margin-top: -42px; } }
+
+/* chapter title card (claude) */
+.lf-card { position: fixed; left: 12vw; top: 30vh; pointer-events: none; opacity: 0; transition: opacity 1.2s ease; z-index: 25; }
+.lf-card.on { opacity: 1; }
+.lf-card-no { font-family: var(--lf-sc); font-size: 14px; letter-spacing: .3em; color: rgba(217, 207, 191, .7); }
+.lf-card-name { font-family: 'UnifrakturMaguntia', Georgia, serif; font-size: 64px; color: var(--lf-bone); text-shadow: 0 1px 0 rgba(0,0,0,.9), 0 0 24px rgba(0,0,0,.9); margin: 6px 0 4px; }
+.lf-card-sub { font-style: italic; font-size: 18px; color: rgba(217, 207, 191, .75); text-shadow: 0 0 12px rgba(0,0,0,.9); }
+
+/* title backdrop painting; the grain on ::before stays on top */
+.lf-scr-layer[data-screen="title"] { background: linear-gradient(90deg, rgba(5, 7, 10, .75), rgba(5, 7, 10, .25) 65%), #05070a url("assets/ui/title_bg.jpg") center / cover; }

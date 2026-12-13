@@ -1,0 +1,488 @@
+/**
+ * LANTERNFALL — src/ui/screens.js
+ *
+ * Plain DOM, no framework. One layer element is created once and reused; its
+ * content is swapped per screen and it fades in by toggling `lf-scr-layer--on`.
+ * Every listener bound while a screen is up is tracked and removed on the next
+ * swap or on hideAll(), so nothing leaks.
+ *
+ * ---------------------------------------------------------------------------
+ * CLASSES USED (for the CSS author). All prefixed `lf-scr`.
+ * ---------------------------------------------------------------------------
+ * lf-scr-layer            The reused full-screen layer: position fixed, inset 0,
+ *                         pointer-events none, opacity 0, visibility hidden,
+ *                         near-black paper (#05070a) with the SVG grain overlay.
+ * lf-scr-layer--on        Shown state: opacity 1, visibility visible,
+ *                         pointer-events auto. This is the fade-in toggle.
+ * lf-scr-page             Left-aligned ledger column inside the layer; max-width,
+ *                         generous top padding, no centring, no card, no radius.
+ * lf-scr-title-wrap       position:relative wrapper holding the title and its ghost.
+ * lf-scr-title            h1, blackletter (UnifrakturMaguntia), bone #d9cfbf,
+ *                         letterpress 1px shadow, no pure white.
+ * lf-scr-title-ghost      Absolutely positioned duplicate of the title in oxblood
+ *                         #7a1712, offset 2px right / 1px down, behind the real one,
+ *                         aria-hidden, pointer-events none.
+ * lf-scr-kicker           Small-caps line under the title (IM Fell English SC).
+ * lf-scr-rule             Hand-ruled line: 1px tall, bone at 40% opacity, full column width.
+ * lf-scr-notice           Italic notice block (IM Fell English italic), bone at ~85%.
+ * lf-scr-notice-line      One line of the notice; block level, tight leading.
+ * lf-scr-menu             Vertical list of plain text links; no bullets, no boxes.
+ * lf-scr-link             Plain text link: bone, no underline at rest, amber #ffae3b
+ *                         underline on hover and on :focus-visible; cursor pointer.
+ * lf-scr-controls         Small-caps controls note, bone at ~55%, letter-spaced.
+ * lf-scr-heading          Screen heading in blackletter, bone (Paused. / results title).
+ * lf-scr-heading--danger  Oxblood #7a1712 variant of the heading (death screen).
+ * lf-scr-table            Ledger table: collapsed borders, thin 1px rules at bone 40%.
+ * lf-scr-th               Table header cell: small caps, bone at 55%, left aligned,
+ *                         no background fill.
+ * lf-scr-td               Table body cell: body serif, bone, vertical padding.
+ * lf-scr-td--no           Narrow first column (chapter number), ledger digits.
+ * lf-scr-td--name         Chapter name cell.
+ * lf-scr-td--best         Right-aligned best-score column, amber digits.
+ * lf-scr-tr               Table row.
+ * lf-scr-tr--head         Header row; heavier bottom rule.
+ * lf-scr-tr--click        Clickable chapter row: cursor pointer, hover tints the row
+ *                         to a faint amber wash (flat, no shadow, no radius).
+ * lf-scr-tr--sealed       Locked chapter row: dimmed to ~35% opacity, not clickable.
+ * lf-scr-sub              Italic chapter subtitle under the name, bone at 60%.
+ * lf-scr-ledger           Wrapper for a stack of ledger lines (score/accuracy/oil).
+ * lf-scr-row              One ledger line: label left, value right, dotted 1px leader
+ *                         between them, thin rule under.
+ * lf-scr-row-label        Small-caps label, bone at 60%.
+ * lf-scr-row-value        Value in amber #ffae3b, ledger digits, tabular numerals.
+ * lf-scr-rank-wrap        Block holding the rank letter and its small-caps label.
+ * lf-scr-rank             Very large blackletter rank letter, amber, letterpress shadow.
+ * lf-scr-rank-label       Small-caps "Rank" beside or under the letter.
+ * lf-scr-note             Small italic note under a link (death screen), bone at 55%.
+ * lf-scr-close            Closing statement line, blackletter or italic, bone at 70%.
+ * lf-scr-foot             Row of trailing links at the bottom of a screen.
+ * ---------------------------------------------------------------------------
+ * Assumptions (flagged, not invented):
+ *  - handlers.getSave().unlocked is a count of unlocked chapters, so a row at
+ *    index i is sealed when i >= unlocked.
+ *  - game.player may be absent on some screens; oil then reads as "·".
+ *  - Accuracy is shown as a whole percentage; with no shots fired it reads "·".
+ *  - Rank thresholds are the sheet values scaled by 0.25 (a chapter is a quarter).
+ */
+
+const RANK_TIERS = [
+  { min: 60000, letter: 'S' },
+  { min: 40000, letter: 'A' },
+  { min: 25000, letter: 'B' },
+  { min: 12000, letter: 'C' },
+];
+const RANK_SCALE = 1.25; // claude: chapters score 45-80k; S needs a near-perfect run
+
+const NOTICE_LINES = [
+  'The lamp in No. 4 shaft is out.',
+  'No man is to go below without oil.',
+  'Those who went below have not come up.',
+];
+
+const CONTROLS_NOTE =
+  'Mouse to aim · Left click to fire · Hold Space or right mouse to duck and reload · ' +
+  'Q to flare the lamp · Esc to pause';
+
+/* --- tiny DOM helpers ---------------------------------------------------- */
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function pad7(value) {
+  const n = Math.max(0, Math.round(Number(value) || 0));
+  return String(n).padStart(7, '0');
+}
+
+function accuracyText(score) {
+  const shots = Number(score && score.shots) || 0;
+  const hits = Number(score && score.hits) || 0;
+  if (shots <= 0) return '·';
+  return Math.round((hits / shots) * 100) + ' %';
+}
+
+function oilText(game) {
+  const player = game && game.player;
+  if (!player || typeof player.oil !== 'number') return '·';
+  return Math.max(0, Math.round(player.oil)) + ' oz';
+}
+
+function rankFor(score) {
+  const value = Number(score && score.score) || 0;
+  for (const tier of RANK_TIERS) {
+    if (value >= tier.min * RANK_SCALE) return tier.letter;
+  }
+  return 'D';
+}
+
+/* --- factory ------------------------------------------------------------- */
+
+export function createScreens(root, handlers) {
+  const h = handlers || {};
+  const chapters = (h.chapters || []).slice();
+
+  let layer = null;
+  let current = null;
+  let disposers = [];
+
+  function ensureLayer() {
+    if (layer) return layer;
+    const node = el('div', 'lf-scr-layer');
+    node.setAttribute('role', 'dialog');
+    node.setAttribute('aria-modal', 'true');
+    // The stylesheet owns pointer-events; inline as a belt-and-braces so a
+    // hidden layer never eats clicks over the canvas.
+    node.style.pointerEvents = 'none';
+    (root || document.body).appendChild(node);
+    layer = node;
+    return layer;
+  }
+
+  function bind(target, type, fn, opts) {
+    target.addEventListener(type, fn, opts);
+    disposers.push(() => target.removeEventListener(type, fn, opts));
+  }
+
+  function teardown() {
+    for (const dispose of disposers) dispose();
+    disposers = [];
+  }
+
+  function link(label, className, onClick) {
+    const a = el('a', className ? 'lf-scr-link ' + className : 'lf-scr-link', label);
+    a.setAttribute('href', '#');
+    bind(a, 'click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onClick();
+    });
+    return a;
+  }
+
+  function ledgerRow(label, value) {
+    const row = el('div', 'lf-scr-row');
+    row.appendChild(el('span', 'lf-scr-row-label', label));
+    row.appendChild(el('span', 'lf-scr-row-value', value));
+    return row;
+  }
+
+  function heading(text, danger) {
+    return el('h2', 'lf-scr-heading' + (danger ? ' lf-scr-heading--danger' : ''), text);
+  }
+
+  function menu() {
+    return el('nav', 'lf-scr-menu');
+  }
+
+  function present(name, build) {
+    const host = ensureLayer();
+    teardown();
+    host.textContent = '';
+    current = name;
+    host.dataset.screen = name; // claude: lets the title show the town behind it
+
+    const page = el('div', 'lf-scr-page');
+    build(page);
+    host.appendChild(page);
+
+    host.classList.remove('lf-scr-layer--on');
+    void host.offsetWidth; // force reflow so the fade-in transition re-runs
+    host.classList.add('lf-scr-layer--on');
+    host.style.pointerEvents = 'auto';
+
+    // Land focus on the first link so Enter and Space work immediately.
+    const first = page.querySelector('a[href]');
+    if (first) {
+      try { first.focus({ preventScroll: true }); } catch (_) { first.focus(); }
+    }
+  }
+
+  function hideAll() {
+    teardown();
+    current = null;
+    if (!layer) return;
+    const active = document.activeElement;
+    if (active && layer.contains(active) && typeof active.blur === 'function') active.blur();
+    layer.classList.remove('lf-scr-layer--on');
+    layer.style.pointerEvents = 'none';
+    layer.textContent = '';
+  }
+
+  /* --- title ------------------------------------------------------------ */
+
+  function showTitle() {
+    present('title', (page) => {
+      const wrap = el('div', 'lf-scr-title-wrap');
+      const ghost = el('span', 'lf-scr-title lf-scr-title-ghost', 'Lanternfall');
+      ghost.setAttribute('aria-hidden', 'true');
+      const title = el('h1', 'lf-scr-title', 'Lanternfall');
+      wrap.appendChild(ghost);
+      wrap.appendChild(title);
+      page.appendChild(wrap);
+
+      page.appendChild(el('p', 'lf-scr-kicker', 'Hollowmere Colliery · Notice to all workmen'));
+      page.appendChild(el('div', 'lf-scr-rule'));
+
+      const notice = el('div', 'lf-scr-notice');
+      for (const line of NOTICE_LINES) {
+        notice.appendChild(el('p', 'lf-scr-notice-line', line));
+      }
+      page.appendChild(notice);
+
+      const nav = menu();
+      nav.appendChild(link('Begin the descent', null, () => {
+        if (typeof h.onStart === 'function') h.onStart(0);
+      }));
+      nav.appendChild(link('Chapters', null, showChapters));
+      const sv = typeof h.getSave === 'function' ? h.getSave() : null; // claude: unlock state
+      nav.appendChild(link('Settings', null, showSettings));
+      if (sv && sv.unlocked >= 3 && typeof h.onStartEndless === 'function') {
+        const best = sv.best && sv.best.endless ? `  (best ${String(sv.best.endless).padStart(7, '0')})` : '';
+        nav.appendChild(link('The endless descent' + best, null, () => h.onStartEndless()));
+      }
+      if (typeof h.getDocuments === 'function' && h.getDocuments().length) nav.appendChild(link('Documents', null, showDocuments));
+      if (sv && sv.cleared && typeof h.onStartHard === 'function') {
+        nav.appendChild(link('The hardened descent', null, () => h.onStartHard(0)));
+      }
+      page.appendChild(nav);
+
+      page.appendChild(el('p', 'lf-scr-controls', CONTROLS_NOTE));
+
+      // Enter starts the descent, unless a link already has focus (its own
+      // click would fire and we would start twice).
+      bind(document, 'keydown', (event) => {
+        if (current !== 'title') return;
+        if (event.key !== 'Enter') return;
+        const active = document.activeElement;
+        if (active && active.tagName === 'A' && layer.contains(active)) return;
+        event.preventDefault();
+        if (typeof h.onStart === 'function') h.onStart(0);
+      });
+    });
+  }
+
+  /* --- chapters --------------------------------------------------------- */
+
+  function showChapters() {
+    present('chapters', (page) => {
+      page.appendChild(heading('Chapters.'));
+
+      const save = (typeof h.getSave === 'function' && h.getSave()) || {};
+      const unlocked = Number(save.unlocked) || 0;
+      const best = save.best || {};
+
+      const table = el('table', 'lf-scr-table');
+      const thead = el('thead');
+      const headRow = el('tr', 'lf-scr-tr lf-scr-tr--head');
+      headRow.appendChild(el('th', 'lf-scr-th lf-scr-td--no', 'No.'));
+      headRow.appendChild(el('th', 'lf-scr-th', 'Chapter'));
+      headRow.appendChild(el('th', 'lf-scr-th lf-scr-td--best', 'Best'));
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+
+      const tbody = el('tbody');
+      chapters.forEach((chapter, index) => {
+        const sealed = index >= unlocked;
+        const tr = el('tr', 'lf-scr-tr' + (sealed ? ' lf-scr-tr--sealed' : ' lf-scr-tr--click'));
+
+        const no = el('td', 'lf-scr-td lf-scr-td--no', String(index + 1).padStart(2, '0'));
+        tr.appendChild(no);
+
+        const nameCell = el('td', 'lf-scr-td lf-scr-td--name');
+        const nameText = (chapter && chapter.name) || 'Unnamed';
+        if (sealed) {
+          nameCell.appendChild(el('span', null, nameText));
+        } else {
+          const a = link(nameText, null, () => {
+            if (typeof h.onStart === 'function') h.onStart(index);
+          });
+          nameCell.appendChild(a);
+        }
+        if (chapter && chapter.subtitle) {
+          nameCell.appendChild(el('span', 'lf-scr-sub', chapter.subtitle));
+        }
+        tr.appendChild(nameCell);
+
+        const bestCell = el('td', 'lf-scr-td lf-scr-td--best');
+        if (sealed) {
+          bestCell.appendChild(el('span', null, 'Sealed.'));
+        } else {
+          const value = best && best[chapter ? chapter.id : index];
+          bestCell.appendChild(el('span', null, value ? pad7(value) + '  ' + rankFor(value) : '·'));
+        }
+        tr.appendChild(bestCell);
+
+        if (!sealed) {
+          bind(tr, 'click', (event) => {
+            event.preventDefault();
+            if (typeof h.onStart === 'function') h.onStart(index);
+          });
+        }
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      page.appendChild(table);
+
+      const foot = el('div', 'lf-scr-foot');
+      foot.appendChild(link('Back', null, showTitle));
+      page.appendChild(foot);
+    });
+  }
+
+  /* --- pause ------------------------------------------------------------ */
+
+  function showPause() {
+    present('pause', (page) => {
+      page.appendChild(heading('Paused.'));
+      page.appendChild(el('div', 'lf-scr-rule'));
+
+      const nav = menu();
+      nav.appendChild(link('Resume', null, () => {
+        if (typeof h.onResume === 'function') h.onResume();
+        hideAll();
+      }));
+      nav.appendChild(link('Settings', null, () => showSettings(showPause)));
+      nav.appendChild(link('Abandon the descent', null, () => {
+        if (typeof h.onQuit === 'function') h.onQuit();
+      }));
+      page.appendChild(nav);
+      page.appendChild(el('p', 'lf-scr-controls', CONTROLS_NOTE)); // claude: controls reminder while paused
+    });
+  }
+
+  /* --- settings (claude): ledger of toggles, saved by main via h.getSettings/h.setSetting ---- */
+
+  function showSettings(back = showTitle) {
+    present('settings', (page) => {
+      page.appendChild(heading('Settings.'));
+      page.appendChild(el('div', 'lf-scr-rule'));
+      const st = typeof h.getSettings === 'function' ? h.getSettings() : {};
+      const rows = [
+        ['Graphics', 'quality', [['Low', 0], ['Medium', 1], ['High', 2]]],
+        ['Lamp', 'easy', [['Steady', 1], ['Lamp-bearer', 0]]],
+        ['Volume', 'volume', [['Off', 0], ['Low', 0.35], ['Normal', 0.7], ['Full', 1]]],
+        ['Screen shake', 'shake', [['Off', 0], ['On', 1]]],
+        ['Film grain', 'grain', [['Off', 0], ['On', 1]]],
+      ];
+      for (const [label, key, opts] of rows) {
+        const row = el('div', 'lf-scr-row');
+        row.appendChild(el('span', 'lf-scr-row-label', label));
+        const val = el('span', 'lf-scr-row-value');
+        for (const [name, v] of opts) {
+          const a = link(name, st[key] === v ? 'lf-scr-opt lf-scr-opt--on' : 'lf-scr-opt', () => {
+            if (typeof h.setSetting === 'function') h.setSetting(key, v);
+            showSettings(back);
+          });
+          val.appendChild(a);
+        }
+        row.appendChild(val);
+        page.appendChild(row);
+      }
+      const nav = menu();
+      nav.appendChild(link('Back', null, () => back()));
+      page.appendChild(nav);
+    });
+  }
+
+  /* --- documents (claude): the notices found so far ---------------------------------- */
+
+  function showDocuments() {
+    present('documents', (page) => {
+      page.appendChild(heading('Documents.'));
+      page.appendChild(el('div', 'lf-scr-rule'));
+      const nav = menu();
+      for (const d of h.getDocuments()) {
+        nav.appendChild(link(d.title, null, () => showNotice(d.notice, showDocuments, 'Back')));
+      }
+      nav.appendChild(link('Back to the notice board', null, showTitle));
+      page.appendChild(nav);
+    });
+  }
+
+  /* --- notice (claude): a period document shown before each chapter ------ */
+
+  function showNotice(n, onDone, label = 'Go down') {
+    present('notice', (page) => {
+      page.classList.add('lf-scr-doc', 'lf-scr-doc--' + (n.kind || 'notice'));
+      page.appendChild(el('div', 'lf-scr-kicker', n.heading));
+      page.appendChild(el('div', 'lf-scr-rule'));
+      const body = el('div', 'lf-scr-doc-body');
+      for (const line of n.lines) body.appendChild(el('p', 'lf-scr-doc-line', line));
+      page.appendChild(body);
+      page.appendChild(el('div', 'lf-scr-doc-signed', n.signed));
+      const nav = menu();
+      nav.appendChild(link(label, null, () => onDone()));
+      page.appendChild(nav);
+    });
+  }
+
+  /* --- death ------------------------------------------------------------ */
+
+  function showDeath(game) {
+    present('death', (page) => {
+      const score = (game && game.score) || {};
+      page.appendChild(heading('The dark takes you.', true));
+      page.appendChild(el('div', 'lf-scr-rule'));
+
+      const ledger = el('div', 'lf-scr-ledger');
+      ledger.appendChild(ledgerRow('Score', pad7(score.score)));
+      ledger.appendChild(ledgerRow('Accuracy', accuracyText(score)));
+      ledger.appendChild(ledgerRow('Hollows put down', String(score.kills || 0)));
+      page.appendChild(ledger);
+
+      const nav = menu();
+      nav.appendChild(link('Strike a new match', null, () => {
+        if (typeof h.onContinue === 'function') h.onContinue();
+      }));
+      page.appendChild(el('p', 'lf-scr-note', 'Lamp refilled to 60. Score forfeit.'));
+      nav.appendChild(link('Abandon', null, () => {
+        if (typeof h.onQuit === 'function') h.onQuit();
+      }));
+      page.appendChild(nav);
+    });
+  }
+
+  /* --- results ---------------------------------------------------------- */
+
+  function showResults(game, chapterDef, hasNext) {
+    present('results', (page) => {
+      const score = (game && game.score) || {};
+      const name = (chapterDef && chapterDef.name) || 'Shaft';
+
+      page.appendChild(heading(name + '. Done.'));
+      page.appendChild(el('div', 'lf-scr-rule'));
+
+      const ledger = el('div', 'lf-scr-ledger');
+      ledger.appendChild(ledgerRow('Score', pad7(score.score)));
+      ledger.appendChild(ledgerRow('Accuracy', accuracyText(score)));
+      ledger.appendChild(ledgerRow('Hollows put down', String(score.kills || 0)));
+      ledger.appendChild(ledgerRow('Oil left', oilText(game)));
+      page.appendChild(ledger);
+
+      const rankWrap = el('div', 'lf-scr-rank-wrap');
+      rankWrap.appendChild(el('span', 'lf-scr-rank-label', 'Rank'));
+      rankWrap.appendChild(el('span', 'lf-scr-rank', rankFor(score)));
+      page.appendChild(rankWrap);
+
+      if (!hasNext) {
+        page.appendChild(el('p', 'lf-scr-close', 'The Great Lamp burns. Hollowmere sleeps.'));
+      }
+
+      const nav = menu();
+      if (hasNext) {
+        nav.appendChild(link('Go deeper', null, () => {
+          if (typeof h.onNext === 'function') h.onNext();
+        }));
+      }
+      nav.appendChild(link('Back to the surface', null, () => {
+        if (typeof h.onQuit === 'function') h.onQuit();
+      }));
+      page.appendChild(nav);
+    });
+  }
+
+  return { showTitle, showChapters, showPause, showDeath, showResults, showNotice, hideAll };
+}
