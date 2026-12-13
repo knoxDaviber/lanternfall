@@ -106,7 +106,7 @@ const SETTINGS_KEY = 'lanternfall.settings';
 const settings = { volume: 0.7, shake: 1, grain: 1, easy: 0, quality: 2, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
 // Low / Medium / High. Every point light costs every pixel, so it is the biggest lever on weak GPUs.
 const QUALITY = [
-  { lights: 6, maxRatio: 0.75, minRatio: 0.5, bloom: 0 },
+  { lights: 6, maxRatio: 0.55, minRatio: 0.45, bloom: 0 },
   { lights: 8, maxRatio: 1, minRatio: 0.7, bloom: 0.5 },
   { lights: 12, maxRatio: 1.5, minRatio: 0.7, bloom: 1 },
 ];
