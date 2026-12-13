@@ -3,7 +3,10 @@ import * as THREE from 'three';
 import * as G from './core/game.js';
 import { compileChapter } from './core/levelgen.js';
 import { cameraLook, sampleRail } from './core/rail.js';
-import { isGuttering } from './core/player.js';
+import { PLAYER, canFlare, isGuttering } from './core/player.js';
+import { createFeedback, classifyShot } from './ui/feedback.js';
+import { preloadModels } from './gfx/props.js';
+import { preloadTextures } from './gfx/grimetex.js';
 import { CHAPTERS } from './data/chapters.js';
 import { NOTICES } from './data/notices.js';
 import { makeEndless } from './data/endless.js';
@@ -84,8 +87,13 @@ if (stage.composer) {
   vmPass.clear = false; vmPass.clearDepth = true;
   stage.composer.insertPass(vmPass, 1);
 }
+// Menus and HUD are drawn for a 720p window; grow them on bigger screens.
+function fitUi() { document.documentElement.style.setProperty('--lf-ui', Math.max(1, Math.min(2.4, innerHeight / 650, innerWidth / 1150)).toFixed(2)); }
+addEventListener('resize', fitUi);
+fitUi();
 const hud = createHud(uiRoot);
 const hints = createHints(uiRoot);
+const fb = createFeedback(uiRoot);
 const buckEl = document.createElement('div'); // buckshot counter beside the rounds
 buckEl.className = 'lf-buck';
 uiRoot.appendChild(buckEl);
@@ -97,7 +105,7 @@ const persist = () => localStorage.setItem(SAVE_KEY, JSON.stringify(save));
 let hard = false; // the Hardened descent, unlocked after finishing
 let run = null; // { chapterIndex, level, game, world, actors, fx, look, totalScore }
 let paused = true;
-const mouse = { x: 0, y: 0, ndc: new THREE.Vector2() };
+const mouse = { x: innerWidth / 2, y: innerHeight / 2, ndc: new THREE.Vector2() };
 const input = { duck: false, duckKey: false, duckMouse: false, flare: false };
 const raycaster = new THREE.Raycaster();
 raycaster.far = 80;
@@ -141,6 +149,7 @@ const screens = createScreens(uiRoot, {
 function setPaused(p) {
   paused = p;
   hud.show(!p && !!run);
+  if (p) { fb.reset(); queued = false; }
   if (!p) audio.resume();
 }
 
@@ -208,31 +217,71 @@ function startChapter(i, oil = 100, atStop = 0, override = null) {
   run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), look: null };
   screens.hideAll?.();
   setPaused(false);
-  if (atStop === 0) showCard(def, i);
+  if (atStop === 0 && !loading) showCard(def, i);
   if (level.outdoor) setupFlashFigures(level);
-  prewarm();
+  run.warming = prewarm();
   // props arrive async: compile their materials (and shadow depth variants) as soon as they land
   props.ready?.then(() => { if (run && run.props === props) { balanceLights(); (stage.renderer.compileAsync || stage.renderer.compile).call(stage.renderer, scene, camera); } });
+}
+
+// ---- loading screen ----
+const loadEl = document.getElementById('lf-load');
+const loadBar = document.getElementById('lf-load-bar');
+const loadText = document.getElementById('lf-load-text');
+let loading = false;
+const painted = () => new Promise((res) => { requestAnimationFrame(() => setTimeout(res, 0)); setTimeout(res, 100); });
+async function progress(done, text) {
+  loadBar.style.width = `${Math.round(done * 100)}%`;
+  loadText.textContent = text;
+  await painted();
+}
+// Build a chapter behind the loading screen, so nothing stalls once it is visible.
+async function loadRun(i, oil, atStop, override) {
+  if (loading) return;
+  loading = true;
+  grabMouse(); // still inside the click that asked for the chapter
+  try {
+    loadEl.hidden = false;
+    await progress(0.1, 'Trimming the wick');
+    startChapter(i, oil, atStop, override);
+    setPaused(true);
+    await progress(0.4, 'Building the road down');
+    await run.props.ready;
+    balanceLights();
+    await progress(0.6, 'Waking what is below');
+    await run.warming;
+    placeCamera(0);
+    await progress(0.8, 'Lighting the lamp');
+    await stage.renderer.compileAsync(scene, camera);
+    drawOnce(run.warmed);
+    await progress(1, 'Ready');
+  } catch (e) { console.warn('loading', e); }
+  loadEl.hidden = true;
+  loading = false;
+  if (!run) return;
+  setPaused(false);
+  setAim(mouse.x, mouse.y); // crosshair where the aim really is
+  if (atStop === 0) showCard(run.def, run.chapterIndex);
 }
 
 // Show the chapter's period document first, then ride.
 function descend(i) {
   const n = NOTICES[CHAPTERS[i].id];
-  if (n && screens.showNotice) screens.showNotice(n, () => startChapter(i));
-  else startChapter(i);
+  if (n && screens.showNotice) screens.showNotice(n, () => loadRun(i));
+  else loadRun(i);
 }
 
 // The Endless descent: a generated mine run (chapter index -1), score attack, no continues.
 function startEndless() {
   hard = false;
-  startChapter(-1, 100, 0, makeEndless((Date.now() & 0xffff) ^ 0x5eed));
+  loadRun(-1, 100, 0, makeEndless((Date.now() & 0xffff) ^ 0x5eed));
 }
 
 function continueRun() {
   if (run && run.chapterIndex === -1) return startEndless();
   const stopIdx = Math.max(0, run.game.rider.stopIndex);
   const atBoss = !!(run.level.stops[stopIdx] && run.level.stops[stopIdx].boss);
-  startChapter(run.chapterIndex, atBoss ? 100 : 60, stopIdx); // a full lamp for another try at the Wick-Mother
+  loadRun(run.chapterIndex, atBoss ? 100 : 60, stopIdx); // a full lamp for another try at the Wick-Mother
 }
 
 function quitToTitle() {
@@ -243,6 +292,22 @@ function quitToTitle() {
 }
 
 // ---- input ----
+const grabMouse = () => canvas.requestPointerLock?.()?.catch?.(() => {});
+// Menu and notice clicks are actions too.
+addEventListener('click', (e) => { if (e.target.closest?.('.lf-scr-link')) { audio.resume(); audio.play('uiClick'); } }, true);
+
+function refuse(text, sound = 'denied') {
+  audio.play(sound);
+  fb.kick(true);
+  if (text) fb.say(text, '#ff8a6a');
+}
+function wantFlare() {
+  if (!run || paused) return;
+  const p = run.game.player;
+  if (!canFlare(p)) return refuse(p.flare > 0 ? '' : 'Not enough oil to flare');
+  input.flare = true;
+  fb.say(`Flare  \u2212${PLAYER.flareCost} oz`, '#ffd08a');
+}
 // Pointer lock while playing: the OS cursor can't leave the window; a virtual cursor is clamped to the screen.
 const locked = () => document.pointerLockElement === canvas;
 function setAim(x, y) {
@@ -261,16 +326,16 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('mousedown', (e) => {
   audio.resume();
   if (!run || paused) return;
-  if (!locked()) { canvas.requestPointerLock?.()?.catch?.(() => {}); setAim(e.clientX, e.clientY); return; } // first click only grabs the mouse
+  if (!locked()) { grabMouse(); setAim(e.clientX, e.clientY); }
   if (e.button === 0) shoot();
   if (e.button === 2) input.duckMouse = true;
-  if (e.button === 1) { input.flare = true; e.preventDefault(); }
+  if (e.button === 1) { wantFlare(); e.preventDefault(); }
 });
 addEventListener('mouseup', (e) => { if (e.button === 2) input.duckMouse = false; });
 addEventListener('keydown', (e) => {
   if (e.code === 'Space') { input.duckKey = true; e.preventDefault(); }
-  if (e.code === 'KeyQ' || e.code === 'KeyF') input.flare = true;
-  if ((e.code === 'Escape' || e.code === 'KeyP') && run && run.game.phase !== 'dead' && run.game.phase !== 'complete') {
+  if ((e.code === 'KeyQ' || e.code === 'KeyF') && !e.repeat) wantFlare();
+  if ((e.code === 'Escape' || e.code === 'KeyP') && run && !loading && run.game.phase !== 'dead' && run.game.phase !== 'complete') {
     setPaused(!paused);
     paused ? screens.showPause?.() : screens.hideAll?.();
   }
@@ -306,9 +371,26 @@ function shootSpread() {
   run.game = res.game;
   if (res.events.some((e) => e.type === 'shot')) for (const r of marks) run.fx.impact(r.point, r.normal, r.hit ? r.hit.kind : 'wall');
   dispatch(res.events);
+  shotFeedback(res.events, marks.length > 0);
 }
 
+function shotFeedback(events, struckSomething) {
+  const r = classifyShot(events);
+  if (!r) return;
+  fb.kick();
+  fb.marker(r.kind);
+  run.punch = 1; // camera recoil
+  if (r.text) fb.say(r.text, '#e8dfce', r.kind === 'bad' || r.kind === 'blocked' ? 1700 : 800);
+  const sound = { hit: 'hit', kill: 'killConfirm', head: 'headshotDing', blocked: 'blocked', miss: struckSomething ? 'wallHit' : null }[r.kind];
+  if (sound) audio.play(sound);
+}
+
+let queued = false; // a click that lands during the hammer's recovery fires as soon as it can
 function shoot() {
+  const p = run.game.player;
+  if (p.duck > 0 || input.duckKey || input.duckMouse) return refuse(p.duck > 0.5 ? 'Stand up to fire' : '');
+  if (p.cooldown > 0 && p.ammo > 0) { queued = true; return; }
+  if (p.ammo === 0 && !(p.buck > 0)) return refuse('Empty. Hold Space to reload', 'dryFire');
   if ((run.game.player.buck || 0) > 0) return shootSpread();
   const { hit, point, normal } = pick();
   const r = G.fire(run.game, hit);
@@ -317,6 +399,7 @@ function shoot() {
     run.fx.impact(point, normal, hit ? hit.kind : 'wall');
   }
   dispatch(r.events);
+  shotFeedback(r.events, !!point);
 }
 
 // ---- events ----
@@ -336,13 +419,35 @@ function dispatch(events) {
     if (ev.type === 'lampBroken') { run.fx.impact(new THREE.Vector3(...ev.pos), new THREE.Vector3(0, 1, 0), 'wall'); audio.play('spitShot'); audio.play('spawn', { enemyType: 'wailer' }); run.shake = 0.15; }
     if (ev.type === 'lightning') run.flash = 1;
     if (ev.type === 'bossDying') run.dawn = 0.0001; // the Great Lamp relights: warm light floods the cavern
-    if (ev.type === 'playerHit') run.shake = 0.35;
+    if (ev.type === 'playerHit') { run.shake = 0.35; damageFeedback(ev); }
+    if (ev.type === 'shells') fb.say('Buckshot +8', '#ffd08a');
+    if (ev.type === 'brazierLit') fb.say('Brazier lit', '#ffd08a');
     if (ev.type === 'playerDead') {
       if (run.chapterIndex === -1) { save.best.endless = Math.max(save.best.endless || 0, run.game.score.score); persist(); }
       setTimeout(() => { setPaused(true); screens.showDeath?.(run.game); }, 600);
     }
     if (ev.type === 'levelComplete') onChapterComplete();
   }
+}
+
+// Where the blow came from, in the camera's frame.
+const hitFrom = new THREE.Vector3();
+function damageFeedback(ev) {
+  const g = run.game;
+  const src = g.enemies.find((e) => e.id === ev.by) || g.projectiles.find((p) => p.id === ev.by) || (ev.by === 'boss' ? g.boss : null);
+  let angle = null;
+  if (src?.pos) {
+    hitFrom.set(src.pos[0], src.pos[1], src.pos[2]).applyMatrix4(camera.matrixWorldInverse);
+    angle = Math.atan2(hitFrom.x, -hitFrom.z);
+  }
+  fb.damage(ev.dmg || 0, angle);
+  if (ev.dmg >= 1) fb.say(`\u2212${Math.round(ev.dmg)} oz`, '#ff6a50', 700);
+}
+
+// An attack that landed on the cart while you were down is worth hearing about.
+function blockedFeedback(events) {
+  const attack = events.some((e) => e.type === 'claw' || (e.type === 'bossSweep' && !e.hit) || e.type === 'spitSplash');
+  if (attack && run.game.player.duck >= 0.5) { audio.play('blocked'); fb.say('Blocked', '#8fb4d8', 600); run.shake = 0.1; }
 }
 
 function onChapterComplete() {
@@ -430,9 +535,14 @@ function placeCamera(dt) {
   if (!run.look) run.look = tmpLook.clone();
   run.look.lerp(tmpLook, 1 - Math.exp(-dt * 4));
   camera.lookAt(run.look);
-  // light-gun sway toward the cursor
-  camera.rotateY(-mouse.ndc.x * 0.07);
-  camera.rotateX(mouse.ndc.y * 0.045);
+  // the view turns with the aim (about 24 degrees each way, 13 up and down), plus a recoil nudge
+  const k = 1 - Math.exp(-dt * 14);
+  run.aim ||= { x: 0, y: 0 };
+  run.aim.x += (mouse.ndc.x - run.aim.x) * k;
+  run.aim.y += (mouse.ndc.y - run.aim.y) * k;
+  run.punch = Math.max(0, (run.punch || 0) - dt * 7);
+  camera.rotateY(-run.aim.x * 0.42);
+  camera.rotateX(run.aim.y * 0.23 + run.punch * run.punch * 0.018);
   if (run.shake > 0 && !settings.shake) run.shake = 0;
   if (run.shake > 0) {
     run.shake = Math.max(0, run.shake - dt);
@@ -479,8 +589,26 @@ async function prewarm() {
   const before = new Set(scene.children);
   try { tmp.sync(g, 0.016); balanceLights(); stage.renderer.compile(scene, camera); } catch (e) { console.warn('prewarm', e); }
   // Keep them (hidden): disposing would release the freshly compiled programs.
-  for (const c of scene.children) if (!before.has(c)) c.visible = false;
-  if (run) run.warm = tmp; else tmp.dispose();
+  const added = scene.children.filter((c) => !before.has(c) && !c.userData.pad);
+  for (const c of added) c.visible = false;
+  if (run) { run.warm = tmp; run.warmed = added; } else tmp.dispose();
+}
+
+// Compiling is not enough: GPU drivers finish a shader the first time it draws something, which
+// froze the fight where a type first appeared. Draw one of each in front of the camera, unseen.
+function drawOnce(objects = []) {
+  const ahead = camera.getWorldDirection(new THREE.Vector3());
+  const home = objects.map((o) => o.position.clone());
+  const culled = [];
+  objects.forEach((o, i) => {
+    o.visible = true;
+    o.position.copy(camera.position).addScaledVector(ahead, 4 + i * 0.5);
+    o.traverse((m) => { if (m.isMesh && m.frustumCulled) { m.frustumCulled = false; culled.push(m); } });
+  });
+  balanceLights();
+  stage.render(0);
+  objects.forEach((o, i) => { o.visible = false; o.position.copy(home[i]); });
+  for (const m of culled) m.frustumCulled = true;
 }
 
 // ---- loop ----
@@ -489,6 +617,19 @@ const failed = new Set();
 function safe(name, fn) {
   try { fn(); } catch (e) { if (!failed.has(name)) { failed.add(name); console.error(`[${name}]`, e); } }
 }
+let wasDucking = false, lastAmmo = PLAYER.maxAmmo, aimTick = 0;
+function actionFeedback() {
+  const p = run.game.player;
+  if (input.duck !== wasDucking) { wasDucking = input.duck; audio.play(input.duck ? 'duckDown' : 'duckUp'); }
+  const down = p.duck === 1;
+  fb.reload(down && p.ammo < PLAYER.maxAmmo ? Math.min(1, p.duckHeld / PLAYER.reloadDelay) : null);
+  if (p.ammo === PLAYER.maxAmmo && lastAmmo < PLAYER.maxAmmo && down) { audio.play('reload'); fb.say('Loaded', '#ffd08a', 700); }
+  lastAmmo = p.ammo;
+  fb.cover(down ? (p.ammo < PLAYER.maxAmmo ? 'In cover. Reloading' : 'In cover') : '');
+  // the crosshair lights up when a shot would hit something
+  if (++aimTick % 4 === 0) { const h = pick().hit; fb.target(!!h && !down); }
+}
+
 const STEP = 1 / 60;
 let acc = 0, last = performance.now();
 function frame(now) {
@@ -504,9 +645,12 @@ function frame(now) {
       run.game = r.game;
       input.flare = false;
       dispatch(r.events);
+      blockedFeedback(r.events);
       acc -= STEP; steps++;
     }
     if (steps === 5) acc = 0;
+    if (queued && run.game.player.cooldown <= 0) { queued = false; shoot(); }
+    actionFeedback();
   }
   vmScene.visible = !!run; // no hands over the title backdrop
   if (!run && attract) safe('attract', () => updateAttract(dt));
@@ -562,8 +706,28 @@ function adaptResolution(dt) {
   if (avg > 0.024 && pr > min) next = Math.max(min, pr - 0.15);
   else if (avg < 0.0145 && pr < max) next = Math.min(max, pr + 0.1);
   if (next !== pr) stage.resize(next);
+  // Already at the lowest resolution and still slow: say why it feels heavy and what to do (once).
+  else if (avg > 0.028 && run && !paused && settings.quality > 0 && !warnedSlow) {
+    warnedSlow = true;
+    fb.say('This machine is running slowly. Choose Graphics: Low in Settings (Esc)', '#ffd08a', 6000);
+  }
+}
+let warnedSlow = false;
+// Fetch and decode everything before the title, so no chapter waits on the network.
+{
+  let done = 0;
+  const jobs = [
+    ['lettering', Promise.all(["20px 'IM Fell English'", "italic 20px 'IM Fell English'", "20px 'IM Fell English SC'", "20px UnifrakturMaguntia"].map((f) => document.fonts.load(f)))],
+    ['pictures', preloadTextures()],
+    ['title', new Promise((res) => { const im = new Image(); im.onload = im.onerror = res; im.src = 'assets/ui/title_bg.jpg'; })],
+    ['props', preloadModels()],
+    ['sounds', audio.preload?.()],
+  ];
+  await progress(0.05, 'Filling the lamp');
+  await Promise.all(jobs.map(([name, job]) => Promise.resolve(job).catch((e) => console.warn('preload', name, e)).then(() => progress(++done / jobs.length, 'Filling the lamp'))));
 }
 requestAnimationFrame(frame);
 screens.showTitle?.();
 startAttract();
+loadEl.hidden = true;
 window.__lf = { get run() { return run; }, startChapter, stage, vm, THREE, G, dispatch, hints, audio }; // debug handle // debug handle

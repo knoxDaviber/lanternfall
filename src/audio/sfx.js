@@ -646,7 +646,23 @@ export function createAudio() {
     noiseBurst({ t0: t, dur: 1.6, a: 0.02, type: 'lowpass', freq: 900, freqTo: 180, gain: 0.2, wet: 0.4 });
   }
 
+  // ---- player-action feedback ----
+  const click = (freq, gain, at = 0, q = 7) => noiseBurst({ t0: ctx.currentTime + at, dur: 0.012, a: 0.0005, type: 'bandpass', freq, q, gain });
+  const blip = (f0, f1, gain, dur = 0.08, type = 'triangle', at = 0) => tone({ t0: ctx.currentTime + at, dur, type, f0, f1, gain, a: 0.002 });
+  const feedback = {
+    hit: () => { click(2100, 0.5); blip(900, 600, 0.12, 0.05); },
+    killConfirm: () => { click(1500, 0.4); blip(330, 110, 0.3, 0.16, 'sine'); },
+    headshotDing: () => { blip(1568, 1568, 0.14, 0.35, 'sine'); blip(2349, 2349, 0.08, 0.3, 'sine', 0.03); },
+    wallHit: () => { noiseBurst({ t0: ctx.currentTime + 0.05, dur: 0.09, a: 0.001, type: 'lowpass', freq: 1500, freqTo: 300, q: 1, gain: 0.3, wet: 0.3 }); },
+    denied: () => { blip(150, 140, 0.2, 0.07, 'square'); blip(120, 110, 0.2, 0.09, 'square', 0.1); },
+    blocked: () => { click(3200, 0.45, 0, 14); blip(620, 590, 0.16, 0.25); },
+    duckDown: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.14, a: 0.01, type: 'lowpass', freq: 900, freqTo: 200, q: 0.7, gain: 0.25 }); },
+    duckUp: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.12, a: 0.02, type: 'lowpass', freq: 300, freqTo: 1100, q: 0.7, gain: 0.18 }); },
+    uiClick: () => { click(2600, 0.3); blip(520, 390, 0.08, 0.05); },
+  };
+
   const ONE_SHOTS = {
+    ...feedback,
     shot,
     dryFire,
     reload,
@@ -947,6 +963,11 @@ export function createAudio() {
     try { comp.disconnect(ctx.destination); } catch { /* was not connected */ }
     if (!muted) comp.connect(ctx.destination);
   }
+  // create the (suspended) context early so samples are fetched and decoded before the first click
+  async function preload() {
+    if (!ctx && !init()) return;
+    await bank.ready;
+  }
   function setVolume(v) { volume = v; if (master) master.gain.value = MASTER_LEVEL * v; }
-  return { resume, play, loop, update, setVolume, setMuted, debugPeak, get state() { return ctx ? ctx.state : 'none'; } };
+  return { resume, play, loop, update, setVolume, setMuted, preload, debugPeak, get state() { return ctx ? ctx.state : 'none'; } };
 }

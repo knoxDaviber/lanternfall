@@ -54,8 +54,7 @@ import {
 export const EYE_HEIGHT = 1.6;
 /** Lantern offset from the eye position (left hand, slightly low and forward). */
 const LANTERN_OFFSET = [-0.35, -0.25, 0];
-/** 70 ms of hit-stop on every kill (Feel section). */
-const HITSTOP = 0.07;
+// No hit-stop on ordinary kills: a 70 ms freeze on every kill read as lag.
 /** Oil penalty for letting a stop clock run out ("the dark follows"). */
 const TIMEOUT_PENALTY = 15;
 /** Oil granted for lighting a brazier. */
@@ -162,10 +161,9 @@ function killKind(type, headshot) {
   return 'kill';
 }
 
-/** Apply an enemy 'killed' event: score, hit-stop, oil drop, director bookkeeping. */
+/** Apply an enemy 'killed' event: score, oil drop, director bookkeeping. */
 function applyKill(s, ev, type) {
   s.score = onKill(s.score, s.t, killKind(type, ev.headshot));
-  s.hitstop = HITSTOP;
   if (ev.drop > 0) {
     s.projectiles = s.projectiles.concat([
       makeDrop(s.nextId++, [ev.pos[0], ev.pos[1] + 1.0, ev.pos[2]], ev.drop),

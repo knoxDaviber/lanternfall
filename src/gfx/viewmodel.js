@@ -246,8 +246,17 @@ export function createViewmodel(camera) {
   forearmR.rotation.set(0.45, 0.0, -0.4);
   gun.add(forearmR);
 
-  // muzzle flash: two crossed additive planes at the muzzle
+  // muzzle flash: crossed additive planes at the muzzle, soft-edged so they read as fire, not cards
+  const n = 32, glow = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const r = Math.hypot(x - (n - 1) / 2, y - (n - 1) / 2) / (n / 2);
+    const a = Math.round(255 * Math.max(0, 1 - r) ** 1.6);
+    glow.set([a, a, a, 255], (y * n + x) * 4);
+  }
+  const glowTex = keep(new THREE.DataTexture(glow, n, n));
+  glowTex.needsUpdate = true;
   const matFlash = keep(new THREE.MeshBasicMaterial({
+    alphaMap: glowTex,
     color: COL.flash, transparent: true, opacity: 1, blending: THREE.AdditiveBlending,
     toneMapped: false, side: THREE.DoubleSide, depthWrite: false
   }));
@@ -255,7 +264,7 @@ export function createViewmodel(camera) {
   flash.position.set(0, 0.012, -0.215);
   flash.visible = false;
   gun.add(flash);
-  const planeGeo = keep(new THREE.PlaneGeometry(0.14, 0.14));
+  const planeGeo = keep(new THREE.PlaneGeometry(0.19, 0.19));
   const p1 = part(planeGeo, matFlash, 0, 0, 0);
   const p2 = part(planeGeo, matFlash, 0, 0, 0);
   p2.rotation.z = Math.PI / 4;

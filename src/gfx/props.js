@@ -45,6 +45,8 @@ function grimeModel(root) {
 }
 const HOUSES = ['house_terrace', 'house_shop', 'house_tall'];
 
+export const preloadModels = () => Promise.all(['barrels', 'candelabra', 'house_shop', 'house_tall', 'house_terrace', 'lamp_post', 'ore_cart', 'pew', 'timber_pile', 'tool_rack'].map(load));
+
 export function createProps(scene, level, set, occluders, houseSlots = []) {
   const group = new THREE.Group();
   scene.add(group);

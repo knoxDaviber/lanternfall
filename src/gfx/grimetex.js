@@ -10,6 +10,13 @@ const kindTable = {
 };
 
 const samplerCache = {};
+const pending = [];
+
+/** Start every surface texture loading; resolves when all have arrived (or failed). */
+export function preloadTextures() {
+  Object.keys(kindTable).forEach(getSharedSampler);
+  return Promise.all(pending);
+}
 
 export function getSharedSampler(kind) {
   if (!samplerCache[kind]) {
@@ -20,13 +27,16 @@ export function getSharedSampler(kind) {
 
     if (typeof document !== 'undefined') {
       const url = new URL('../../assets/tex/' + kindTable[kind].file, import.meta.url).href;
+      let done;
+      pending.push(new Promise((res) => { done = res; }));
       new THREE.TextureLoader().load(url, (loaded) => {
+        done();
         loaded.wrapS = THREE.RepeatWrapping;
         loaded.wrapT = THREE.RepeatWrapping;
         loaded.anisotropy = 4;
         loaded.colorSpace = THREE.SRGBColorSpace;
         samplerCache[kind].value = loaded;
-      });
+      }, undefined, () => done());
     }
 
     samplerCache[kind] = { value: tex };

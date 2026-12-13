@@ -152,11 +152,11 @@ export function createHud(root) {
     if (!ev) return;
     switch (ev.type) {
       case 'stopStart':
-        banner_('ENGAGE', null, 1200, 'lf-banner--engage');
+        banner_('ENGAGE', ev.boss ? null : 'The way is barred. Clear it to ride on.', ev.boss ? 1200 : 2400, 'lf-banner--engage');
         break;
       case 'stopClear': {
         const t = Math.max(0, Math.round(ev.timeLeft || 0));
-        banner_('Cleared.', t + ' s to spare', 1800, 'lf-banner--clear');
+        banner_('Cleared.', t + ' s to spare. Riding on.', 1800, 'lf-banner--clear');
         break;
       }
       case 'timeout':

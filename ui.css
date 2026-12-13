@@ -356,27 +356,30 @@
   top: 0;
   left: 0;
   z-index: 50;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   pointer-events: none;
-  opacity: .85;
+  opacity: .95;
   transition: opacity .25s ease;
 }
 
 .lf-cross-ring {
   position: absolute;
   inset: 0;
-  border: 1px solid rgba(217, 207, 191, .55);
+  border: 2px solid rgba(217, 207, 191, .8);
   border-radius: 50%;
+  box-shadow: 0 0 3px #000, inset 0 0 3px #000;
 }
+
+.lf-cross--on .lf-cross-ring { border-color: var(--lf-amber); box-shadow: 0 0 8px var(--lf-amber); }
 
 .lf-cross-dot {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 2px;
-  height: 2px;
-  margin: -1px 0 0 -1px;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
   border-radius: 50%;
   background: var(--lf-amber);
 }
@@ -820,3 +823,12 @@
 
 /* title backdrop painting; the grain on ::before stays on top */
 .lf-scr-layer[data-screen="title"] { background: linear-gradient(90deg, rgba(5, 7, 10, .75), rgba(5, 7, 10, .25) 65%), #05070a url("assets/ui/title_bg.jpg") center / cover; }
+
+/* ------------------------------------------- big screens (claude) -- */
+/* main.js sets --lf-ui from the window size (1.1 at 720p, about 2 on a 1440p monitor). Zoom the
+   contents, never the full-screen containers, and nothing that is positioned in pixels from JS. */
+.lf-scr-layer > *, .lf-hud > *, .lf-card > *, .lf-hint, .lf-buck { zoom: var(--lf-ui, 1); }
+.lf-scr-page { padding-top: 44px; padding-bottom: 28px; }
+.lf-pop { font-size: calc(15px * var(--lf-ui, 1)); }
+.lf-pop--head { font-size: calc(17px * var(--lf-ui, 1)); }
+.lf-cross { width: calc(28px * var(--lf-ui, 1)); height: calc(28px * var(--lf-ui, 1)); }
