@@ -1,7 +1,7 @@
 // src/audio/sfx.js
 // WebAudio synthesis, replaced by the files in assets/sfx once they load (samples.js); synthesis stays as fallback.
 //
-// Chain:  one-shots / loops -> dryBus (1.0) --------------> master (0.8) -> masterLP -> compressor -> destination
+// Chain:  one-shots / loops -> dryBus (1.0) --------------> master (0.8) -> masterLP -> compressor -> limiter -> destination
 //                                    \-> per-voice send -> reverbSend (0.25) -> convolver -> master
 //
 // ASSUMPTION: the spec's master chain is "master gain 0.8 -> DynamicsCompressor -> destination", but
@@ -17,6 +17,14 @@ const NOISE_SECONDS = 2;
 const LOOP_RAMP = 0.3; // seconds, per spec
 const SCHED_AHEAD = 0.25; // seconds of lookahead for clock-scheduled layers
 
+// Output ceiling: stacked one-shots overshoot the compressor. Untouched below `knee`, never above `ceil`.
+export function limiterCurve(n = 4097, knee = 0.8, ceil = 0.98) {
+  return Float32Array.from({ length: n }, (_, i) => {
+    const x = (i / (n - 1)) * 2 - 1, a = Math.abs(x);
+    return a <= knee ? x : Math.sign(x) * (knee + (ceil - knee) * Math.tanh((a - knee) / (ceil - knee)));
+  });
+}
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -30,6 +38,7 @@ export function createAudio() {
   let muted = false;
   let masterLP = null;
   let comp = null;
+  let limiter = null;
   let dryBus = null;
   let reverbSend = null;
   let convolver = null;
@@ -117,9 +126,13 @@ export function createAudio() {
     comp.attack.value = 0.004;
     comp.release.value = 0.22;
 
+    limiter = ctx.createWaveShaper(); // no oversampling: its filters can ring past the ceiling
+    limiter.curve = limiterCurve();
+
     master.connect(masterLP);
     masterLP.connect(comp);
-    if (!muted) comp.connect(ctx.destination);
+    comp.connect(limiter);
+    if (!muted) limiter.connect(ctx.destination);
 
     dryBus = ctx.createGain();
     dryBus.gain.value = 1;
@@ -623,6 +636,33 @@ export function createAudio() {
     // moth, lamplighter and anything unknown: silence
   }
 
+  // something moving where you are not looking: two dry scrapes from that side
+  function threat(ev) {
+    const t = ctx.currentTime;
+    for (const [at, hz] of [[0, 1500], [0.13, 900]]) {
+      const src = noiseSource(0.8);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = hz; bp.Q.value = 4;
+      const g = gainNode(0.0001);
+      perc(g.gain, t + at, 0.22, 0.01, 0.14);
+      src.connect(bp); bp.connect(g);
+      panTo(g, ev.pan || 0);
+      startNoise(src, t + at, 0.22);
+    }
+  }
+
+  // the standoff: a church bell, struck once (inharmonic partials, long tail)
+  function duelBell() {
+    const t = ctx.currentTime;
+    for (const [hz, peak, len] of [[392, 0.3, 1.8], [941, 0.16, 1.2], [1610, 0.08, 0.7]]) {
+      const osc = ctx.createOscillator(), g = gainNode(0.0001);
+      osc.frequency.value = hz;
+      perc(g.gain, t, peak, 0.004, len);
+      osc.connect(g); route(g, 0.35);
+      osc.start(t); osc.stop(t + len + 0.05);
+    }
+  }
+
   function innocentHit() {
     const t = ctx.currentTime;
     tone({
@@ -658,10 +698,20 @@ export function createAudio() {
     blocked: () => { click(3200, 0.45, 0, 14); blip(620, 590, 0.16, 0.25); },
     duckDown: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.14, a: 0.01, type: 'lowpass', freq: 900, freqTo: 200, q: 0.7, gain: 0.25 }); },
     duckUp: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.12, a: 0.02, type: 'lowpass', freq: 300, freqTo: 1100, q: 0.7, gain: 0.18 }); },
+    hitFlesh: () => { blip(150, 70, 0.1, 0.35, 'sine'); },
+    hitCloth: () => { blip(110, 60, 0.09, 0.3, 'triangle'); },
+    whizz: () => { blip(2400, 700, 0.14, 0.12, 'sine'); },
+    noEffect: () => { blip(620, 590, 0.16, 0.45); },
+    beamWarn: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.5, a: 0.05, type: 'lowpass', freq: 500, q: 2, gain: 0.3 }); },
+    beamHit: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.3, a: 0.005, type: 'lowpass', freq: 250, q: 1, gain: 0.6 }); },
+    shutter: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.12, a: 0.005, type: 'bandpass', freq: 1800, q: 3, gain: 0.25 }); },
+    freezeHiss: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.4, a: 0.02, type: 'highpass', freq: 3500, q: 0.7, gain: 0.2 }); },
+    buckBoom: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.25, a: 0.001, type: 'lowpass', freq: 500, freqTo: 80, q: 1, gain: 0.7, wet: 0.3 }); },
     uiClick: () => { click(2600, 0.3); blip(520, 390, 0.08, 0.05); },
   };
 
-  const ONE_SHOTS = {
+  const silent = () => {}; // sample-only sounds
+  const ONE_SHOTS = { threat, duelBell, duelStill: silent, duelFoul: silent, duelWon: silent, escortStart: silent, escortLost: silent, escortSaved: silent, grab: silent, cue: silent, ropeCut: silent, crush: silent, setFail: silent, setSuccess: silent, find: silent, stopGrade: silent, comboStep: silent, comboBroken: silent,
     ...feedback,
     shot,
     dryFire,
@@ -688,7 +738,9 @@ export function createAudio() {
   };
 
   // one-shots with a recorded version: event name -> [file, gain]
-  const SAMPLED = { shot: ['shot', 0.8], reload: ['reload', 1.2], killed: ['crumble', 0.4], spit: ['spit', 0.5] };
+  const SAMPLED = { grab: ['lurch_breath', 0.9], escortLost: ['lurch_breath', 0.9], cue: ['drag_wood', 0.9], ropeCut: ['rope_snap', 0.8], crush: ['beam_fall', 1], setFail: ['beam_fall', 0.9], setSuccess: ['crumble', 0.5], shot: ['shot', 0.8], reload: ['reload', 1.2], killed: ['crumble', 0.4], spit: ['spit', 0.5], noEffect: ['noeffect', 0.7], freezeHiss: ['freeze_hiss', 0.5], beamWarn: ['drag_wood', 0.8], beamHit: ['beam_fall', 0.9], shutter: ['lurch_breath', 0.6],
+    hitFlesh: ['hit_flesh', 0.6], hitCloth: ['hit_cloth', 0.7], wallHit: ['ricochet', 0.45], whizz: ['whizz', 0.45], headshotDing: ['headshot', 0.7],
+    stopGrade: ['stamp', 0.8], find: ['find', 0.7], comboStep: ['combo_step', 0.5], comboBroken: ['combo_break', 0.6] };
   const SAMPLED_LOOPS = { cart: ['cart', 1.5], lantern: ['hiss', 2], rain: ['wind', 2.5], drone: ['drone', 3] };
 
   function buildSampleLoop(file, gain) {
@@ -900,9 +952,10 @@ export function createAudio() {
     }
 
     // heartbeat: kicks in under 25 oil, tempo rises to 120 bpm as oil hits 0
-    if (oil > 0 && oil < 25) {
-      heartBpm = 70 + (120 - 70) * (1 - oil / 25);
-      loop('heartbeat', true, 0.5 + 0.5 * (1 - oil / 25));
+    const breath = game.player.shut ? game.player.breath / 3 : 1; // held breath: the heart climbs
+    if (oil > 0 && (oil < 25 || game.player.shut)) {
+      heartBpm = game.player.shut ? 70 + 55 * (1 - breath) : 70 + (120 - 70) * (1 - oil / 25);
+      loop('heartbeat', true, game.player.shut ? 0.9 : 0.5 + 0.5 * (1 - oil / 25));
     } else {
       heartBpm = 70;
       loop('heartbeat', false);
@@ -942,10 +995,10 @@ export function createAudio() {
     }
   }
 
-  // claude: debug meter (tools/smoke.js): peak level after the compressor over the next ms milliseconds
+  // claude: debug meter (tools/smoke.js): peak level at the output over the next ms milliseconds
   async function debugPeak(ms = 300) {
     if (!ctx) return -1;
-    if (!debugPeak.an) { debugPeak.an = ctx.createAnalyser(); debugPeak.an.fftSize = 2048; comp.connect(debugPeak.an); }
+    if (!debugPeak.an) { debugPeak.an = ctx.createAnalyser(); debugPeak.an.fftSize = 2048; limiter.connect(debugPeak.an); }
     const buf = new Float32Array(2048);
     let peak = 0;
     const end = performance.now() + ms;
@@ -956,12 +1009,12 @@ export function createAudio() {
     }
     return peak;
   }
-  // Test mute: cut the speakers only; debugPeak taps the compressor, so QA tools can still meter silently.
+  // Test mute: cut the speakers only; debugPeak taps the limiter, so QA tools can still meter silently.
   function setMuted(m) {
     muted = !!m;
-    if (!ctx || !comp) return;
-    try { comp.disconnect(ctx.destination); } catch { /* was not connected */ }
-    if (!muted) comp.connect(ctx.destination);
+    if (!ctx || !limiter) return;
+    try { limiter.disconnect(ctx.destination); } catch { /* was not connected */ }
+    if (!muted) limiter.connect(ctx.destination);
   }
   // create the (suspended) context early so samples are fetched and decoded before the first click
   async function preload() {

@@ -161,11 +161,12 @@
 .lf-combo {
   margin-top: 4px;
   font-family: var(--lf-sc);
-  font-size: 17px;
+  font-size: calc(44px * var(--lf-ui, 1));
   letter-spacing: .12em;
   font-variant-numeric: tabular-nums;
   color: var(--lf-amber);
-  text-shadow: 0 1px 0 rgba(0, 0, 0, .9);
+  text-shadow: 0 0 8px #000;
+  text-align: right;
 }
 
 /* ------------------------------------------------------------- oil -------- */
@@ -801,7 +802,8 @@
 .lf-scr-layer[data-screen="title"], .lf-scr-layer[data-screen="chapters"] { background: rgba(5, 7, 10, .45); }
 
 /* buckshot counter (claude) */
-.lf-buck { position: fixed; right: 28px; bottom: 58px; font-family: var(--lf-sc); font-size: 14px; letter-spacing: .12em; color: #c8433a; text-shadow: 0 1px 0 rgba(0,0,0,.9); pointer-events: none; }
+.lf-buck { position: fixed; right: 28px; bottom: 58px; display: flex; gap: 3px; pointer-events: none; }
+.lf-buck i { width: 7px; height: 17px; border-radius: 2px 2px 0 0; background: linear-gradient(#a8342c 0 68%, #b59552 68%); box-shadow: 0 1px 2px #000; }
 
 /* settings options (claude) */
 .lf-scr-row-value .lf-scr-opt { margin-left: 1.1em; font-size: 16px; color: rgba(217, 207, 191, .5); }
@@ -832,3 +834,6 @@
 .lf-pop { font-size: calc(15px * var(--lf-ui, 1)); }
 .lf-pop--head { font-size: calc(17px * var(--lf-ui, 1)); }
 .lf-cross { width: calc(28px * var(--lf-ui, 1)); height: calc(28px * var(--lf-ui, 1)); }
+
+/* menus use an arrow, not the body crosshair */
+.lf-scr-layer--on { cursor: default; }

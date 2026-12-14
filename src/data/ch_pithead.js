@@ -39,6 +39,7 @@ export default {
   subtitle: 'The colliery yard, half past midnight',
   set: 'town',
   outdoor: true,
+  dark: [0, 0.2], // 0 open sky .. 1 the deep: shorter light, faster burn
   speed: 4.5,
 
   track: [
@@ -50,6 +51,7 @@ export default {
       stop: {
         clock: 34,
         look: [0, 1.8, 14],
+        blockers: [[2.6, 8]], // crates: the dead walk round them
         spawns: [
           {
             type: 'lamplighter',
@@ -77,10 +79,10 @@ export default {
           { id: 'p2b', at: [6, 0, 11], radius: 5 },
         ],
         spawns: [
-          { type: 'hollow', at: [-7, 0, 8], delay: 0, count: 2, stagger: 0.9, spread: [0, 0, 2] },
-          { type: 'hollow', at: [7.5, 0, 9], delay: 1.5, count: 2, stagger: 0.9, spread: [0, 0, 2] },
-          { type: 'hollow', at: [-8, 0, 12], delay: 4, count: 2, stagger: 0.8, spread: [0, 0, -1.5] },
-          { type: 'hollow', at: [8, 0, 13], delay: 5.5, count: 2, stagger: 0.8, spread: [0, 0, -1.5] },
+          { type: 'hollow', door: -1, at: [0, 0, 8], delay: 0, count: 2, stagger: 0.9 },
+          { type: 'hollow', door: 1, at: [0, 0, 10], delay: 1.5, count: 2, stagger: 0.9 },
+          { type: 'hollow', door: -1, at: [0, 0, 13], delay: 4, count: 2, stagger: 0.8 },
+          { type: 'hollow', door: 1, at: [0, 0, 15], delay: 5.5, count: 2, stagger: 0.8 },
           { type: 'hollow', at: [0, 0, 18], delay: 8, count: 2, stagger: 1.0, spread: [3, 0, 0] },
         ],
       },
@@ -242,8 +244,8 @@ export default {
             delay: 1.5,
             path: [[8.5, 0, 13], [3, 0, 12.5], [-2, 0, 13], [-8, 0, 14]],
           },
-          { type: 'hollow', at: [-7.5, 0, 9], delay: 0, count: 2, stagger: 0.8, spread: [0, 0, 2] },
-          { type: 'hollow', at: [7, 0, 10], delay: 2, count: 2, stagger: 0.8, spread: [0, 0, 2] },
+          { type: 'hollow', door: -1, at: [0, 0, 10], delay: 0, count: 2, stagger: 0.8 },
+          { type: 'hollow', door: 1, at: [0, 0, 11], delay: 2, count: 2, stagger: 0.8 },
           { type: 'hollow', at: [0, 0, 19], delay: 4, count: 4, stagger: 0.6, spread: [4, 0, 0] },
           { type: 'lurker', at: [-4, 4.4, 8], delay: 6, count: 2, stagger: 0.6, spread: [1.5, 0, 1] },
         ],

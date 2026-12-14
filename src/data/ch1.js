@@ -54,8 +54,8 @@ export default {
         look: [2, 1.6, 12],
         braziers: [{ id: 'g2a', at: [5.5, 0, 8], radius: 5 }],
         spawns: [
-          { type: 'hollow', at: [-6, 0, 12], delay: 2, count: 2, stagger: 1.2, spread: [1.5, 0, 0] },
-          { type: 'hollow', at: [6.5, 0, 13], delay: 3.5, count: 2, stagger: 1.2, spread: [-1.5, 0, 0] },
+          { type: 'hollow', door: -1, at: [0, 0, 11], delay: 2, count: 2, stagger: 1.2 },
+          { type: 'hollow', door: 1, at: [0, 0, 13], delay: 3.5, count: 2, stagger: 1.2 },
         ],
       },
     },
@@ -67,6 +67,7 @@ export default {
       stop: {
         clock: 38,
         look: [0, 1.6, 16],
+        blockers: [[-2.2, 8], [2.4, 11]], // crates: the dead walk round them
         spawns: [
           { type: 'hollow', at: [-2, 0, 14], delay: 0, count: 3, stagger: 0.8, spread: [2.5, 0, 0] },
           { type: 'hollow', at: [3, 0, 20], delay: 2.5, count: 3, stagger: 0.8, spread: [2.5, 0, 0] },

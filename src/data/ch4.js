@@ -62,6 +62,7 @@ export default {
   subtitle: 'The bottom of Hollowmere',
   set: 'cavern',
   outdoor: false,
+  dark: [0.65, 0.9], // 0 open sky .. 1 the deep: shorter light, faster burn
   speed: 4.0,
 
   track: [

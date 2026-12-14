@@ -50,6 +50,7 @@ export default {
   subtitle: 'Where the miners prayed for light',
   set: 'chapel',
   outdoor: false,
+  dark: [0.4, 0.6], // 0 open sky .. 1 the deep: shorter light, faster burn
   speed: 4.2,
 
   track: [
@@ -78,7 +79,7 @@ export default {
     // ── 2. Pew rows ───────────────────────────────────────────────────────────
     // Hollows rise between the broken pews: ahead 6–12, right ±2..5, i.e. in the
     // seats themselves, so the cover you aim at is the cover they come out of.
-    // 10 enemies, two ranks, no wailers — a pure "clear the room" beat.
+    // One rank, no wailers: room to meet the first Shade and its lamp (added in chapters.js).
     {
       len: 24, turn: 10, climb: 0,
       stop: {
@@ -87,7 +88,6 @@ export default {
         braziers: [{ id: 'c2a', at: [5, 1.1, 10], radius: 5.5 }],
         spawns: [
           { type: 'hollow', at: [0, 0, 9], delay: 0, count: 6, stagger: 0.7, spread: [3, 0, 0] },
-          { type: 'hollow', at: [3, 0, 12], delay: 4, count: 4, stagger: 0.8, spread: [2, 0, 0] },
         ],
       },
     },

@@ -5,6 +5,7 @@ import ch2 from './ch2.js';
 import ch3 from './ch3.js';
 import galleries from './ch_galleries.js';
 import ch4 from './ch4.js';
+import { FINDS } from './finds.js';
 
 // Foremen (the lamp-carrying Hollow) join several finales (not the mine mouth: it was too much there).
 // stop = index among the chapter's stops; at = [right, up, ahead] in that stop's frame.
@@ -21,8 +22,8 @@ addSpawn(galleries, -1, { type: 'foreman', at: [0, 0, 20], delay: 12 });
 addSpawn(galleries, -1, { type: 'foreman', at: [-1.5, 0, 24], delay: 28 });
 
 // Shades (smoke wraiths that only move in the dark and can only be hurt in light) in the deep chapters.
-addSpawn(ch2, 4, { type: 'shade', at: [0, 0, 22], delay: 3 });
-addSpawn(ch2, 9, { type: 'shade', at: [-1, 0, 24], delay: 2 });
+// First taught in the chapel: one, on a quiet stop, with a hanging lamp to hand. The mine above has none.
+addSpawn(ch3, 1, { type: 'shade', at: [0, 0, 22], delay: 8 });
 addSpawn(ch3, 3, { type: 'shade', at: [-4, 0, 20], delay: 4, count: 2, stagger: 3, spread: [8, 0, 0] });
 addSpawn(ch3, 8, { type: 'shade', at: [0, 0, 24], delay: 1, count: 3, stagger: 2.5, spread: [3, 0, 1] });
 addSpawn(galleries, 2, { type: 'shade', at: [0, 0, 22], delay: 2 });
@@ -55,4 +56,93 @@ bumpClocks(pithead, 6);
 bumpClocks(ch3, 20);
 bumpClocks(ch4, 18);
 
+// Shootable set pieces (core/events.js). at = [right of the rail, height off the floor, metres up the track].
+// The first rock is `safe`: it shows the trick and cannot hurt. Under a mine roof everything hangs lower.
+function addEvents(ch, stop, ...events) {
+  const st = ch.track.filter((s) => s.stop)[stop].stop;
+  st.events = [...(st.events || []), ...events];
+}
+const rock = (at, delay = 4, extra = {}) => ({ kind: 'falling', at, delay, tell: 1.2, window: 2.6, dmg: 12, ...extra });
+const load = (at) => ({ kind: 'rope', at, delay: 0, radius: 3.5 });
+const barrel = (at) => ({ kind: 'barrel', at, delay: 0, tell: 0, radius: 3.5 });
+// Grabbers: they come up at the side of the cart for the lamp (side -1 left, 1 right). One new threat to
+// look sideways for: shown alone late in the first chapter, then mixed into busy stops.
+function addGrab(ch, stop, side, delay) {
+  const st = ch.track.filter((s) => s.stop)[stop].stop;
+  const [x, , z] = st.look || [0, 0, 1], yaw = Math.atan2(x, z); // beside the cart as the player is facing
+  const r = side < 0 ? -0.8 : 1.25, a = side < 0 ? 2.7 : 2.1; // further in on the left, clear of the lantern
+  st.spawns.push({ type: 'grabber', at: [r * Math.cos(yaw) + a * Math.sin(yaw), -0.2, a * Math.cos(yaw) - r * Math.sin(yaw)], delay });
+}
+addGrab(ch1, 9, 1, 2);
+addGrab(pithead, 3, -1, 6);
+addGrab(pithead, 8, 1, 8);
+addGrab(ch2, 4, 1, 4);
+addGrab(ch2, 9, -1, 6);
+addGrab(ch3, 3, -1, 8);
+addGrab(ch3, 9, 1, 6);
+addGrab(galleries, 2, 1, 5);
+addGrab(galleries, 8, -1, 5);
+addGrab(ch4, 2, -1, 6);
+addGrab(ch4, 7, 1, 8);
+addEvents(ch1, 8, barrel([1.6, 0.52, 9]));
+addEvents(pithead, 4, barrel([-1.6, 0.52, 9]));
+addEvents(ch2, 5, barrel([1.3, 0.52, 8]));
+addEvents(ch3, 5, barrel([-1.6, 0.52, 9]));
+addEvents(galleries, 7, barrel([-1.3, 0.52, 8]));
+addEvents(ch4, 5, barrel([1.6, 0.52, 9]));
+addEvents(ch1, 1, rock([1.2, 5.5, 10], 3, { safe: true, window: 4 }));
+addEvents(ch1, 6, load([0, 3.8, 10]));
+addEvents(ch1, 11, rock([-1.5, 5.5, 11]));
+addEvents(pithead, 2, load([0, 3.8, 10]));
+addEvents(pithead, 6, rock([1.5, 5.5, 10]), rock([-1.5, 5.5, 10], 9));
+addEvents(ch2, 3, rock([0.8, 2.8, 10]));
+addEvents(ch2, 8, load([0, 2.7, 9]));
+addEvents(ch3, 2, load([0, 4, 10]));
+addEvents(ch3, 6, rock([-1.5, 5.5, 10]), rock([1.5, 5.5, 11], 8));
+addEvents(galleries, 4, rock([0.8, 2.8, 10]), rock([-0.8, 2.8, 10], 6), rock([0, 2.8, 11], 8));
+addEvents(galleries, 9, load([0, 2.7, 9]));
+addEvents(ch4, 3, rock([1.5, 5.5, 10]), rock([-1.5, 5.5, 11], 7));
+addEvents(ch4, 8, load([0, 3.8, 10]));
+
+// Quickdraw (core/quickdraw.js): one stands alone and waits for the bell; the rest of the wave holds back.
+function addDuel(ch, stop, extra = {}) {
+  const st = ch.track.filter((s) => s.stop)[stop].stop;
+  st.spawns = [{ type: 'duelist', at: [0, 0, 5.5], delay: 0.5, ...extra }, ...st.spawns.map((x) => ({ ...x, delay: (x.delay || 0) + 3 }))];
+  st.clock += 6;
+}
+// Escort (core/escort.js): the stop's lamplighter becomes a ward, and two Hollows go for him, not you.
+function addEscort(ch, stop, extra = {}) {
+  const st = ch.track.filter((s) => s.stop)[stop].stop;
+  // a long zigzag: his own crossing is over in 3 s once squeezed into a mine tunnel
+  const path = [[-3, 0, 8], [3, 0, 11], [-3, 0, 14], [3, 0, 17]];
+  st.spawns = st.spawns.map((x) => (x.type === 'lamplighter' ? { ...x, at: path[0], path, escort: true, ...extra } : x));
+  st.spawns.push({ type: 'hollow', prey: true, at: [-1.5, 0, 20], delay: 1.5, count: 2, stagger: 1.5, spread: [3, 0, 1] });
+  st.clock += 6;
+}
+addDuel(pithead, 1, { safe: true, tell: 3 });
+addDuel(ch3, 4); // bot deaths per 60: 16 with the duel at stop 1, 8 here
+addDuel(galleries, 6);
+addDuel(ch4, 1);
+addEscort(ch2, 6, { safe: true });
+addEscort(galleries, 3);
+addEscort(ch4, 4);
+
+// Chases (core/chase.js): Hollows run beside the cart on the long way to a stop. New in the galleries;
+// the first cannot hurt.
+function addChase(ch, stop, chase) {
+  ch.track.filter((s) => s.stop)[stop].stop.chase = chase;
+}
+addChase(galleries, 6, { count: 2, gap: 2, safe: true });
+addChase(galleries, 10, { count: 4 });
+addChase(ch4, 6, { count: 4 });
+
+// Hanging lamps (core/events.js): shoot the chain, and the fallen lamp lights the ground for the Shades.
+const lamp = (at) => ({ kind: 'lamp', at, delay: 0, tell: 0, radius: 5 });
+addEvents(ch3, 1, lamp([1, 3.2, 11]));
+addEvents(ch3, 3, lamp([-1, 3.2, 11]));
+addEvents(galleries, 2, lamp([1, 3.0, 11]));
+addEvents(ch4, 2, lamp([0, 4, 12]));
+
 export const CHAPTERS = [ch1, pithead, ch2, ch3, galleries, ch4];
+// Finds (lore scraps and small rewards), by chapter id; stop = index after the set pieces are in.
+for (const ch of CHAPTERS) ch.finds = FINDS[ch.id];

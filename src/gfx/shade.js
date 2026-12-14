@@ -7,6 +7,8 @@
 // (MeshStandardMaterial has no per-vertex alpha), and the whole form wavers by
 // displacing its own vertices from a stored pristine copy.
 
+import { applyRim } from './rim.js';
+
 let _bodyGeo = null;      // LatheGeometry(20 profile pts, 24 radial segs) — sheared +Z
 let _tendrilGeo = null;   // CylinderGeometry(0.05 -> 0.01, unit height), top at origin
 let _hoodGeo = null;      // SphereGeometry(1) — invisible 'head' pick proxy
@@ -112,6 +114,10 @@ export function buildShade(deps, id) {
     depthWrite: false,
   });
 
+  // rim starts black and ramps up when lit, so a solid Shade gets a hard edge (uniform reads this array live)
+  const rim = [0, 0, 0];
+  applyRim(mat, { color: rim, strength: 1, power: 2.5 });
+
   const hits = [];
 
   // --- body: ONE tapered lathe form, pickable as 'body' ---
@@ -147,8 +153,8 @@ export function buildShade(deps, id) {
     depthWrite: false,
   });
   const head = part(_hoodGeo, headMat, 'head', id);
-  head.position.set(0, 2.00, BODY_LEAN * Math.pow(2.00 / BODY_HEIGHT, 2)); // on the sheared axis
-  head.scale.setScalar(0.16);
+  head.position.set(0, 1.83, BODY_LEAN * Math.pow(1.83 / BODY_HEIGHT, 2)); // on the sheared axis, inside the hood
+  head.scale.setScalar(0.13);
   head.userData.noShadow = true;
   group.add(head);
   hits.push(head);
@@ -209,6 +215,7 @@ export function buildShade(deps, id) {
   const anim = {
     // claude: the animated arrays must be attached here, not left local.
     kind: 'shade', body, head, skirts, tendrils, bx, by, bz, br, ba, // claude: pristine vertex data for the wavering
+    rim,
     lit: 0,        // 0 = unlit, 1 = fully lit (blended over 0.2 s)
     lean: 0,       // current column lean (radians, toward +Z)
     stream: 0,     // 0..1 tendril backward-streaming amount
@@ -240,13 +247,14 @@ export function animateShade(a, enemy, dt) {
   const mat = a.mats[0];
   anim._c.copy(anim._cUnlit).lerp(anim._cLit, lit);
   mat.color.copy(anim._c);
-  mat.opacity = 0.78 + (0.84 - 0.78) * lit;
+  mat.opacity = 0.78 + 0.2 * lit;
+  anim.rim[0] = 0.22 * lit; anim.rim[1] = 0.27 * lit; anim.rim[2] = 0.38 * lit;
 
   // --- skirt rings: same colour, opacity scaled by the lit blend ---
   for (let i = 0; i < anim.skirts.length; i++) {
     const sk = anim.skirts[i];
     sk.mesh.material.color.copy(anim._c);
-    sk.mesh.material.opacity = sk.baseOpacity * (0.85 + 0.15 * lit);
+    sk.mesh.material.opacity = sk.baseOpacity * (0.85 + 0.3 * lit);
   }
 
   // --- column lean: 15° toward +Z when moving (a.speed > 0.3) ---
@@ -283,7 +291,7 @@ export function animateShade(a, enemy, dt) {
     const off = 0.04 * Math.sin(wt * 1.7 + y * 3.1 + ang * 2)
               + 0.025 * Math.sin(wt * 3.3 + ang * 5);
     const w = 1.4 - y / BODY_HEIGHT; // stronger near the bottom
-    const d = off * w;
+    const d = off * w * (1 - 0.7 * lit); // edges tighten as it solidifies
     if (r > 0.0001) {
       const c = Math.cos(ang);
       const s = Math.sin(ang);

@@ -5,6 +5,7 @@
 // Every function returns NEW objects; inputs are never mutated.
 
 import { add, sub, scale, norm, len, dist } from './vec.js';
+import { updateDuel, hitDuel } from './quickdraw.js';
 
 /** Time a non-lethal hit staggers an enemy for (spec: 0.3 s). */
 const STAGGER_TIME = 0.3;
@@ -16,6 +17,12 @@ const MOTH_WOBBLE_AMP = 0.6;
 const MOTH_WOBBLE_FREQ = 6.0;
 /** Burn pushes a Hollow 2 m away from the player (spec). */
 const BURN_PUSH = 2.0;
+/** A wind-up begun out of sight takes this much longer; if never seen, its blow is halved. */
+const UNSEEN_WINDUP = 1.5;
+/** A Wailer left idle beyond FAR_DIST for FAR_PATIENCE seconds creeps closer. */
+const FAR_DIST = 15;
+const FAR_PATIENCE = 6;
+const FAR_SPEED = 1.2;
 /** Waypoint arrival tolerance for the lamplighter's scripted path. */
 const WAYPOINT_EPS = 0.05;
 
@@ -27,6 +34,9 @@ export const ENEMY_TYPES = {
   hollow: { hp: 2, speed: 1.4, reach: 1.6, windup: 0.6, recover: 0.9, dmg: 10, drop: 0.7, dropSize: 10 },
   lurker: { hp: 1, speed: 3.0, reach: 1.6, windup: 0.55, recover: 0.7, dmg: 8, drop: 0.5, dropSize: 10 },
   wailer: { hp: 3, inhale: 1.0, rest: 4.5, drop: 1, dropSize: 25 },
+  // hangs on the side of the cart and takes lamp oil, then drops off; shoot it or flare it first
+  grabber: { hp: 2, windup: 2.6, dmg: 14, drop: 1, dropSize: 10 },
+  duelist: { hp: 1, windup: 1.6, dmg: 14, drop: 1, dropSize: 15 }, // the standoff (quickdraw.js)
   moth: { hp: 1, speed: 3.0, dmg: 2, drop: 0, dropSize: 0 },
   lamplighter: { hp: 1, speed: 1.2, drop: 0, dropSize: 0 },
   // claude: the Foreman carries a lit lamp (a lit zone that slows nearby hollows); shoot the lamp and he rushes.
@@ -70,6 +80,25 @@ function lateral(dir) {
   return l > 1e-9 ? scale(v, 1 / l) : [1, 0, 0];
 }
 
+/** Track whether the player has had a chance to see this wind-up; returns its length. */
+function watched(n, world, base) {
+  const visible = world.inView ? world.inView(n.pos) : true;
+  if (!n.windup) { n.long = !visible; n.seen = false; }
+  n.seen = n.seen || visible;
+  return n.long ? base * UNSEEN_WINDUP : base;
+}
+
+/** No far-off stalemates: an idle Wailer beyond reach shuffles in (mutates the fresh copy n). */
+function creep(n, world, playerPos, dt) {
+  if (groundDist(n.pos, playerPos) <= FAR_DIST) return;
+  n.idle = (n.idle || 0) + dt;
+  if (n.idle <= FAR_PATIENCE) return;
+  const to = world.steer && world.steer(n.pos, playerPos, FAR_SPEED, dt);
+  const step = to ? sub(to, n.pos) : scale(norm([playerPos[0] - n.pos[0], 0, playerPos[2] - n.pos[2]]), FAR_SPEED * dt);
+  const gy = world.floorAt ? world.floorAt(n.pos[0] + step[0], n.pos[2] + step[2]) : null;
+  n.pos = [n.pos[0] + step[0], gy == null ? n.pos[1] : gy, n.pos[2] + step[2]];
+}
+
 /**
  * Create an enemy record.
  * @param {number|string} id
@@ -92,6 +121,8 @@ export function spawnEnemy(id, type, def) {
       path: def && def.path ? def.path.map((p) => [p[0], p[1], p[2]]) : null,
       delay: def && typeof def.delay === 'number' ? def.delay : 0,
       groundY: def && typeof def.groundY === 'number' ? def.groundY : null, // claude: floor height at the stop
+      // quickdraw / escort flags (quickdraw.js, escort.js)
+      safe: !!def?.safe, tell: def?.tell, escort: !!def?.escort, prey: !!def?.prey,
     },
     alive: true,
     lit: false,
@@ -112,6 +143,11 @@ export function spawnEnemy(id, type, def) {
 export function updateEnemy(e, dt, world) {
   if (!e || !e.alive) return { enemy: e, events: [] };
 
+  if (e.type === 'duelist') {
+    const r = updateDuel(e, dt, world || {});
+    return { enemy: { ...r.enemy, lit: !!world?.isLit?.(r.enemy.pos) }, events: r.events };
+  }
+
   const def = typeDef(e.type);
   const w = world || {};
   const playerPos = w.playerPos || [0, 0, 0];
@@ -129,7 +165,8 @@ export function updateEnemy(e, dt, world) {
     case 'waiting': {
       const delay = (e.def && e.def.delay) || 0;
       if (t >= delay) {
-        n.state = n.type === 'wailer' ? 'inhale' : n.type === 'moth' ? 'flutter'
+        if (n.type === 'grabber') events.push({ type: 'grab', id: n.id, pos: [n.pos[0], n.pos[1], n.pos[2]] });
+        n.state = n.type === 'grabber' ? 'windup' : n.type === 'wailer' ? 'inhale' : n.type === 'moth' ? 'flutter'
           : n.type === 'lamplighter' ? 'walk' : 'approach';
         n.t = 0;
       } else {
@@ -146,10 +183,12 @@ export function updateEnemy(e, dt, world) {
         n.t = 0;
         n.windup = 0;
       } else if (d > 1e-6) {
-        const step = scale(norm([playerPos[0] - n.pos[0], 0, playerPos[2] - n.pos[2]]), speed * dt);
+        // round crates and rubble when the world knows about them, else straight at the player
+        const to = world.steer && world.steer(n.pos, playerPos, speed, dt);
+        const step = to ? sub(to, n.pos) : scale(norm([playerPos[0] - n.pos[0], 0, playerPos[2] - n.pos[2]]), speed * dt);
         // claude: settle onto the floor: lurkers drop from ceilings fast, hollows rise out of water slowly
         let y = n.pos[1];
-        const gy = e.def && e.def.groundY;
+        const gy = world.floorAt ? world.floorAt(n.pos[0], n.pos[2]) : e.def && e.def.groundY;
         if (gy != null && y !== gy) {
           const v = (y > gy ? (n.type === 'lurker' ? 6 : 3) : 0.8) * dt;
           y = y > gy ? Math.max(gy, y - v) : Math.min(gy, y + v);
@@ -163,13 +202,15 @@ export function updateEnemy(e, dt, world) {
     }
 
     case 'windup': {
-      const wt = def.windup || 0.5;
+      const wt = watched(n, w, def.windup || 0.5);
       n.windup = (n.type === 'shade' && n.lit) ? (n.windup || 0) : Math.min(1, (n.windup || 0) + dt / wt); // claude: a lit shade freezes mid-reach
       if (n.windup >= 1) {
         if (exposed) {
-          events.push({ type: 'claw', id: n.id, dmg: def.dmg || 0 });
+          events.push(n.seen ? { type: 'claw', id: n.id, dmg: def.dmg || 0 }
+            : { type: 'claw', id: n.id, dmg: (def.dmg || 0) / 2, unseen: true });
           n.state = 'recover';
           n.t = 0;
+          if (n.type === 'grabber') { events.push({ type: 'vanished', id: n.id }); n.alive = false; }
           n.windup = 0;
         } else {
           // Waiting at the cart edge: hold the telegraph at 1 until the player pops up.
@@ -195,7 +236,7 @@ export function updateEnemy(e, dt, world) {
 
     case 'stagger': {
       if (t >= STAGGER_TIME) {
-        n.state = 'approach';
+        n.state = n.type === 'grabber' ? 'windup' : 'approach';
         n.t = 0;
         n.windup = 0;
       } else {
@@ -205,7 +246,8 @@ export function updateEnemy(e, dt, world) {
     }
 
     case 'inhale': {
-      const it = def.inhale || 1.0;
+      creep(n, w, playerPos, dt);
+      const it = watched(n, w, def.inhale || 1.0);
       n.windup = Math.min(1, (n.windup || 0) + dt / it);
       if (n.windup >= 1) {
         events.push({ type: 'spit', id: n.id, from: [n.pos[0], n.pos[1], n.pos[2]] });
@@ -219,6 +261,7 @@ export function updateEnemy(e, dt, world) {
     }
 
     case 'rest': {
+      creep(n, w, playerPos, dt);
       if (t >= (def.rest || 2.0)) {
         n.state = 'inhale';
         n.t = 0;
@@ -321,6 +364,8 @@ export function hitEnemy(e, zone, rng) {
     };
   }
 
+  if (e.type === 'duelist') return hitDuel(e, zone);
+
   if (e.type === 'foreman' && zone === 'lamp') {
     if (e.lampBroken) return { enemy: e, events: [] };
     return { enemy: { ...e, lampBroken: true, state: 'stagger', t: 0, windup: 0 },
@@ -343,7 +388,7 @@ export function hitEnemy(e, zone, rng) {
   n.state = 'stagger';
   n.t = 0;
   n.windup = 0;
-  return { enemy: n, events: [{ type: 'hurt', id: e.id }] };
+  return { enemy: n, events: [{ type: 'hurt', id: e.id, zone: headshot ? 'head' : 'body' }] };
 }
 
 /**
@@ -356,9 +401,10 @@ export function hitEnemy(e, zone, rng) {
 export function burnEnemy(e, playerPos) {
   if (!e || !e.alive) return { enemy: e, events: [] };
   if (e.type === 'lamplighter') return { enemy: e, events: [] };
+  if (e.type === 'duelist') return hitDuel(e, 'body'); // a flare before the bell is a foul too
 
   const def = typeDef(e.type);
-  const hp = e.hp - 1;
+  const hp = e.type === 'grabber' ? 0 : e.hp - 1; // the flare throws it clean off
   const n = { ...e, hp };
 
   const away = [n.pos[0] - playerPos[0], 0, n.pos[2] - playerPos[2]];

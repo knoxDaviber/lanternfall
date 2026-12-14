@@ -1,10 +1,11 @@
-// Boot, input, fixed-step loop, picking, camera, event wiring.
+// Boot, fixed-step loop, chapter loading and event wiring. Input, picking and camera are in play/.
 import * as THREE from 'three';
 import * as G from './core/game.js';
+import { threats } from './core/threats.js';
 import { compileChapter } from './core/levelgen.js';
-import { cameraLook, sampleRail } from './core/rail.js';
-import { PLAYER, canFlare, isGuttering } from './core/player.js';
-import { createFeedback, classifyShot } from './ui/feedback.js';
+import { sampleRail } from './core/rail.js';
+import { PLAYER, isGuttering } from './core/player.js';
+import { createFeedback } from './ui/feedback.js';
 import { preloadModels } from './gfx/props.js';
 import { preloadTextures } from './gfx/grimetex.js';
 import { CHAPTERS } from './data/chapters.js';
@@ -15,6 +16,11 @@ import { POINTS } from './core/score.js';
 import { createStage } from './gfx/stage.js';
 import { buildWorld } from './gfx/world.js';
 import { createProps } from './gfx/props.js';
+import { createZoneOverlay } from './play/zones.js';
+import { placeCamera as placeCam } from './play/camera.js';
+import { createShooter } from './play/shoot.js';
+import { createFlow } from './play/flow.js';
+import { parseSettings, uiFactor } from './ui/settings.js';
 
 // Optional modules: missing ones fall back to no-ops so the game still boots mid-development.
 const noop = () => {};
@@ -30,6 +36,7 @@ const createAudio = await opt('./audio/sfx.js', 'createAudio');
 const createHud = await opt('./ui/hud.js', 'createHud');
 const createScreens = await opt('./ui/screens.js', 'createScreens');
 const createBossView = await opt('./gfx/boss.js', 'createBossView');
+const createSetPieces = await opt('./gfx/setpieces.js', 'createSetPieces');
 
 const canvas = document.getElementById('view');
 const uiRoot = document.getElementById('ui');
@@ -87,10 +94,6 @@ if (stage.composer) {
   vmPass.clear = false; vmPass.clearDepth = true;
   stage.composer.insertPass(vmPass, 1);
 }
-// Menus and HUD are drawn for a 720p window; grow them on bigger screens.
-function fitUi() { document.documentElement.style.setProperty('--lf-ui', Math.max(1, Math.min(2.4, innerHeight / 650, innerWidth / 1150)).toFixed(2)); }
-addEventListener('resize', fitUi);
-fitUi();
 const hud = createHud(uiRoot);
 const hints = createHints(uiRoot);
 const fb = createFeedback(uiRoot);
@@ -103,15 +106,16 @@ const save = JSON.parse(localStorage.getItem(SAVE_KEY) || '{"unlocked":1,"best":
 const persist = () => localStorage.setItem(SAVE_KEY, JSON.stringify(save));
 
 let hard = false; // the Hardened descent, unlocked after finishing
+const SHOW_EXTRA_MODES = false;
 let run = null; // { chapterIndex, level, game, world, actors, fx, look, totalScore }
-let paused = true;
 const mouse = { x: innerWidth / 2, y: innerHeight / 2, ndc: new THREE.Vector2() };
-const input = { duck: false, duckKey: false, duckMouse: false, flare: false };
-const raycaster = new THREE.Raycaster();
-raycaster.far = 80;
+const input = { duck: false, duckKey: false, duckMouse: false, flare: false, shut: false };
 
 const SETTINGS_KEY = 'lanternfall.settings';
-const settings = { volume: 0.7, shake: 1, grain: 1, easy: 0, quality: 2, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+const settings = parseSettings(localStorage.getItem(SETTINGS_KEY));
+// Menus and HUD are drawn for a 720p window; grow them on bigger screens, times the player's text size.
+function fitUi() { document.documentElement.style.setProperty('--lf-ui', uiFactor(innerWidth, innerHeight, settings.uiScale).toFixed(2)); }
+addEventListener('resize', fitUi);
 // Low / Medium / High. Every point light costs every pixel, so it is the biggest lever on weak GPUs.
 const QUALITY = [
   { lights: 6, maxRatio: 0.55, minRatio: 0.45, bloom: 0 },
@@ -124,6 +128,9 @@ function applySettings() {
   if (q !== quality) { quality = q; stage.setQuality(q); }
   audio.setVolume?.(settings.volume);
   stage.setPost({ grain: settings.grain });
+  vm.setHand?.(settings.hand);
+  vm.setCalm?.(settings.calmFlash, settings.calmMotion);
+  fitUi();
 }
 applySettings();
 
@@ -138,20 +145,24 @@ const screens = createScreens(uiRoot, {
   chapters: CHAPTERS.map(c => ({ id: c.id, name: c.name, subtitle: c.subtitle })),
   getSave: () => save,
   onStart: (i) => { hard = false; descend(i); },
-  onStartHard: (i) => { hard = true; descend(i); },
-  onStartEndless: () => startEndless(),
+  // Hardened and Endless stay hidden until the main loop has been judged fun (the menu shows them only if given).
+  ...(SHOW_EXTRA_MODES && { onStartHard: (i) => { hard = true; descend(i); }, onStartEndless: () => startEndless() }),
   onResume: () => setPaused(false),
+  onRestart: () => (run.chapterIndex === -1 ? startEndless() : loadRun(run.chapterIndex)),
   onContinue: () => continueRun(),
   onQuit: () => quitToTitle(),
   onNext: () => descend(Math.min(run.chapterIndex + 1, CHAPTERS.length - 1)),
 });
 
-function setPaused(p) {
-  paused = p;
-  hud.show(!p && !!run);
-  if (p) { fb.reset(); queued = false; }
-  if (!p) audio.resume();
-}
+const shooter = createShooter({
+  get run() { return run; }, mouse, input, camera, audio, fb,
+  dispatch: (events) => dispatch(events),
+  refuse: (text, sound) => flow.refuse(text, sound),
+});
+const { pick, pickTargets } = shooter;
+const flow = createFlow({ canvas, mouse, settings, input, audio, fb, hud, shooter, screens, get run() { return run; }, get loading() { return loading; } });
+const { setPaused, grabMouse, setAim } = flow;
+const placeCamera = (dt) => placeCam(run, dt, { camera, mouse, settings });
 
 // Title backdrop: the dead town drifting past in the rain, a few eyes in the dark, no lantern.
 let attract = null;
@@ -196,17 +207,17 @@ function teardown() {
   stopAttract();
   if (!run) return;
   if (run.flashFigs) run.flashFigs.acts.dispose();
-  run.world.dispose(); run.props.dispose(); run.actors.dispose(); run.fx.dispose(); run.bossView.dispose();
+  run.world.dispose(); run.props.dispose(); run.actors.dispose(); run.fx.dispose(); run.bossView.dispose(); run.setPieces.dispose();
   if (run.dawnLight) scene.remove(run.dawnLight);
   if (run.warm) run.warm.dispose();
   run = null;
 }
 
-function startChapter(i, oil = 100, atStop = 0, override = null) {
+function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.now() & 0xffff) + i) {
   teardown();
   const def = override || CHAPTERS[i];
   const level = compileChapter(def);
-  let game = G.makeGame(level, (Date.now() & 0xffff) + i, oil, { hard, easy: !!settings.easy });
+  let game = G.makeGame(level, seed, oil, { hard, easy: !!settings.easy });
   if (atStop > 0) game = { ...game, rider: { u: Math.max(0, level.stops[atStop].u - 10 / game.rail.length), stopIndex: atStop, state: 'moving' } };
   const set = def.set;
   stage.setFog(set === 'town' ? 0.03 : 0.045, 0x05070a);
@@ -214,7 +225,7 @@ function startChapter(i, oil = 100, atStop = 0, override = null) {
   const world = buildWorld(scene, level, set, { houseSlots });
   const props = createProps(scene, level, set, world.occluders, houseSlots);
   scene.traverse((o) => { if (o.isMesh && !o.castShadow) o.receiveShadow = true; });
-  run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), look: null };
+  run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), setPieces: createSetPieces(scene), litShades: new Set(), look: null };
   screens.hideAll?.();
   setPaused(false);
   if (atStop === 0 && !loading) showCard(def, i);
@@ -236,15 +247,18 @@ async function progress(done, text) {
   await painted();
 }
 // Build a chapter behind the loading screen, so nothing stalls once it is visible.
-async function loadRun(i, oil, atStop, override) {
+async function loadRun(i, oil, atStop = 0, override, notice) {
   if (loading) return;
   loading = true;
-  grabMouse(); // still inside the click that asked for the chapter
+  if (!notice) grabMouse(); // still inside the click that asked for the chapter
+  // With a notice up, the chapter builds behind it; "Go down" leaves it, to the bar if the build is not done.
+  let ready = false, read = Promise.resolve();
   try {
-    loadEl.hidden = false;
+    loadEl.hidden = !!notice;
     await progress(0.1, 'Trimming the wick');
     startChapter(i, oil, atStop, override);
     setPaused(true);
+    if (notice) read = new Promise((done) => screens.showNotice(notice, () => { grabMouse(); screens.hideAll(); loadEl.hidden = ready; done(); }));
     await progress(0.4, 'Building the road down');
     await run.props.ready;
     balanceLights();
@@ -256,6 +270,8 @@ async function loadRun(i, oil, atStop, override) {
     drawOnce(run.warmed);
     await progress(1, 'Ready');
   } catch (e) { console.warn('loading', e); }
+  ready = true;
+  await read;
   loadEl.hidden = true;
   loading = false;
   if (!run) return;
@@ -264,11 +280,9 @@ async function loadRun(i, oil, atStop, override) {
   if (atStop === 0) showCard(run.def, run.chapterIndex);
 }
 
-// Show the chapter's period document first, then ride.
+// The chapter's period document is read while it loads.
 function descend(i) {
-  const n = NOTICES[CHAPTERS[i].id];
-  if (n && screens.showNotice) screens.showNotice(n, () => loadRun(i));
-  else loadRun(i);
+  loadRun(i, undefined, 0, undefined, screens.showNotice && NOTICES[CHAPTERS[i].id]);
 }
 
 // The Endless descent: a generated mine run (chapter index -1), score attack, no continues.
@@ -291,117 +305,6 @@ function quitToTitle() {
   startAttract();
 }
 
-// ---- input ----
-const grabMouse = () => canvas.requestPointerLock?.()?.catch?.(() => {});
-// Menu and notice clicks are actions too.
-addEventListener('click', (e) => { if (e.target.closest?.('.lf-scr-link')) { audio.resume(); audio.play('uiClick'); } }, true);
-
-function refuse(text, sound = 'denied') {
-  audio.play(sound);
-  fb.kick(true);
-  if (text) fb.say(text, '#ff8a6a');
-}
-function wantFlare() {
-  if (!run || paused) return;
-  const p = run.game.player;
-  if (!canFlare(p)) return refuse(p.flare > 0 ? '' : 'Not enough oil to flare');
-  input.flare = true;
-  fb.say(`Flare  \u2212${PLAYER.flareCost} oz`, '#ffd08a');
-}
-// Pointer lock while playing: the OS cursor can't leave the window; a virtual cursor is clamped to the screen.
-const locked = () => document.pointerLockElement === canvas;
-function setAim(x, y) {
-  mouse.x = Math.max(0, Math.min(innerWidth, x)); mouse.y = Math.max(0, Math.min(innerHeight, y));
-  mouse.ndc.set((mouse.x / innerWidth) * 2 - 1, -(mouse.y / innerHeight) * 2 + 1);
-  hud.aim?.(mouse.x, mouse.y);
-}
-addEventListener('mousemove', (e) => {
-  if (locked()) setAim(mouse.x + e.movementX, mouse.y + e.movementY);
-  else setAim(e.clientX, e.clientY);
-});
-document.addEventListener('pointerlockchange', () => {
-  if (!locked() && run && !paused && run.game.phase !== 'dead' && run.game.phase !== 'complete') { setPaused(true); screens.showPause?.(); }
-});
-canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-canvas.addEventListener('mousedown', (e) => {
-  audio.resume();
-  if (!run || paused) return;
-  if (!locked()) { grabMouse(); setAim(e.clientX, e.clientY); }
-  if (e.button === 0) shoot();
-  if (e.button === 2) input.duckMouse = true;
-  if (e.button === 1) { wantFlare(); e.preventDefault(); }
-});
-addEventListener('mouseup', (e) => { if (e.button === 2) input.duckMouse = false; });
-addEventListener('keydown', (e) => {
-  if (e.code === 'Space') { input.duckKey = true; e.preventDefault(); }
-  if ((e.code === 'KeyQ' || e.code === 'KeyF') && !e.repeat) wantFlare();
-  if ((e.code === 'Escape' || e.code === 'KeyP') && run && !loading && run.game.phase !== 'dead' && run.game.phase !== 'complete') {
-    setPaused(!paused);
-    paused ? screens.showPause?.() : screens.hideAll?.();
-  }
-});
-addEventListener('keyup', (e) => { if (e.code === 'Space') input.duckKey = false; });
-addEventListener('blur', () => { input.duckKey = input.duckMouse = false; if (run && !paused) { setPaused(true); screens.showPause?.(); } });
-
-function pick() {
-  raycaster.setFromCamera(mouse.ndc, camera);
-  const targets = [...run.world.occluders, ...run.actors.pickables(), ...run.fx.pickables(), ...run.bossView.pickables()];
-  const hits = raycaster.intersectObjects(targets, false);
-  if (!hits.length) return { hit: null, point: null, normal: null };
-  const h = hits[0];
-  let o = h.object, data = null;
-  while (o && !data) { data = o.userData?.hit ?? null; o = o.parent; }
-  const normal = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
-  return { hit: data, point: h.point, normal };
-}
-
-// Buckshot: a 9-ray spread around the crosshair, resolved as one trigger pull.
-const SPREAD = [[0, 0], [0.04, 0], [-0.04, 0], [0, 0.05], [0, -0.05], [0.03, 0.035], [-0.03, 0.035], [0.03, -0.035], [-0.03, -0.035]];
-function shootSpread() {
-  const base = mouse.ndc.clone();
-  const hits = [], marks = [];
-  for (const [dx, dy] of SPREAD) {
-    mouse.ndc.set(base.x + dx, base.y + dy);
-    const r = pick();
-    hits.push(r.hit);
-    if (r.point) marks.push(r);
-  }
-  mouse.ndc.copy(base);
-  const res = G.fireSpread(run.game, hits);
-  run.game = res.game;
-  if (res.events.some((e) => e.type === 'shot')) for (const r of marks) run.fx.impact(r.point, r.normal, r.hit ? r.hit.kind : 'wall');
-  dispatch(res.events);
-  shotFeedback(res.events, marks.length > 0);
-}
-
-function shotFeedback(events, struckSomething) {
-  const r = classifyShot(events);
-  if (!r) return;
-  fb.kick();
-  fb.marker(r.kind);
-  run.punch = 1; // camera recoil
-  if (r.text) fb.say(r.text, '#e8dfce', r.kind === 'bad' || r.kind === 'blocked' ? 1700 : 800);
-  const sound = { hit: 'hit', kill: 'killConfirm', head: 'headshotDing', blocked: 'blocked', miss: struckSomething ? 'wallHit' : null }[r.kind];
-  if (sound) audio.play(sound);
-}
-
-let queued = false; // a click that lands during the hammer's recovery fires as soon as it can
-function shoot() {
-  const p = run.game.player;
-  if (p.duck > 0 || input.duckKey || input.duckMouse) return refuse(p.duck > 0.5 ? 'Stand up to fire' : '');
-  if (p.cooldown > 0 && p.ammo > 0) { queued = true; return; }
-  if (p.ammo === 0 && !(p.buck > 0)) return refuse('Empty. Hold Space to reload', 'dryFire');
-  if ((run.game.player.buck || 0) > 0) return shootSpread();
-  const { hit, point, normal } = pick();
-  const r = G.fire(run.game, hit);
-  run.game = r.game;
-  if (r.events.some(e => e.type === 'shot') && point) {
-    run.fx.impact(point, normal, hit ? hit.kind : 'wall');
-  }
-  dispatch(r.events);
-  shotFeedback(r.events, !!point);
-}
-
 // ---- events ----
 function dispatch(events) {
   for (const ev of events) {
@@ -412,15 +315,33 @@ function dispatch(events) {
     hud.onEvent(ev, run.game);
     hints.onEvent(ev);
     audio.play(ev.type, ev);
+    if (ev.type === 'find') fb.lore(ev.text, `Finds ${run.game.finds}/${run.game.findsTotal}`);
+    if (ev.type === 'stopGrade') fb.stamp(ev.grade);
+    if (ev.type === 'comboStep') uiRoot.querySelector('.lf-combo')?.animate([{ transform: 'scale(1.9) rotate(-6deg)' }, { transform: 'scale(1)' }], { duration: 380, easing: 'ease-out' });
+    if (ev.type === 'comboBroken') fb.say('The count is broken', '#c9b49a', 800);
+    if (ev.type === 'cue') fb.say({ rope: 'A load hangs on a fraying rope', barrel: 'Lamp oil. Burst it among them', lamp: 'A lamp on a chain. Shoot it down for light' }[ev.kind] ?? 'Above you! Shoot it', '#ffd08a', 1600);
+    if (ev.type === 'spawn' && ev.id.startsWith?.('chase-') && !run.chaseSaid) { run.chaseSaid = true; fb.say('They are running alongside!', '#ffd08a', 1600); }
+    if (ev.type === 'weakOpen') audio.play('cue');
+    if (ev.type === 'weakDone') fb.say('She reels', '#ffd08a', 1200);
+    if (ev.type === 'barrelBurst') { audio.play('buckBoom'); run.shake = 0.3; }
+    if (ev.type === 'duelStill') fb.say('One of them waits. Hold your fire until the bell', '#ffd08a', 2200);
+    if (ev.type === 'duelBell') fb.say('Now!', '#ffd08a', 800);
+    if (ev.type === 'duelFoul') fb.say('Too soon', '#ff9a7a', 1200);
+    if (ev.type === 'escortStart') fb.say('They are after the lamplighter. See them across', '#ffd08a', 2400);
+    if (ev.type === 'escortLost') fb.say('They took the lamplighter', '#ff9a7a', 1800);
+    if (ev.type === 'escortSaved') fb.say('The lamplighter is through. Oil for your trouble', '#ffd08a', 1800);
+    if (ev.type === 'grab') fb.say('It has hold of the cart! Shoot it, or flare (Q)', '#ffd08a', 2000);
+    if (ev.type === 'setFail' || ev.type === 'crush') run.shake = Math.max(run.shake || 0, 0.2);
+    if (ev.type === 'beamWarn') fb.say('Duck!', '#ffd08a', 1100);
     if (ev.type === 'brazierLit') run.world.setBrazierLit(ev.id);
     if (ev.type === 'killed' && ev.pos) scorePop(ev, run.game);
-    if (ev.type === 'shot' && ev.buck) { setTimeout(() => audio.play('shot'), 25); run.shake = Math.max(run.shake || 0, 0.12); }
+    if (ev.type === 'shot' && ev.buck) { setTimeout(() => audio.play('shot'), 25); audio.play('buckBoom'); run.shake = Math.max(run.shake || 0, 0.12); }
     if (ev.type === 'shells') audio.play('reload');
     if (ev.type === 'lampBroken') { run.fx.impact(new THREE.Vector3(...ev.pos), new THREE.Vector3(0, 1, 0), 'wall'); audio.play('spitShot'); audio.play('spawn', { enemyType: 'wailer' }); run.shake = 0.15; }
     if (ev.type === 'lightning') run.flash = 1;
     if (ev.type === 'bossDying') run.dawn = 0.0001; // the Great Lamp relights: warm light floods the cavern
     if (ev.type === 'playerHit') { run.shake = 0.35; damageFeedback(ev); }
-    if (ev.type === 'shells') fb.say('Buckshot +8', '#ffd08a');
+    if (ev.type === 'shells') fb.say(`Next ${run.game.player.buck} shots: buckshot`, '#ffd08a', 1800);
     if (ev.type === 'brazierLit') fb.say('Brazier lit', '#ffd08a');
     if (ev.type === 'playerDead') {
       if (run.chapterIndex === -1) { save.best.endless = Math.max(save.best.endless || 0, run.game.score.score); persist(); }
@@ -434,7 +355,7 @@ function dispatch(events) {
 const hitFrom = new THREE.Vector3();
 function damageFeedback(ev) {
   const g = run.game;
-  const src = g.enemies.find((e) => e.id === ev.by) || g.projectiles.find((p) => p.id === ev.by) || (ev.by === 'boss' ? g.boss : null);
+  const src = g.enemies.find((e) => e.id === ev.by) || g.projectiles.find((p) => p.id === ev.by) || (ev.by === 'boss' ? g.boss : ev);
   let angle = null;
   if (src?.pos) {
     hitFrom.set(src.pos[0], src.pos[1], src.pos[2]).applyMatrix4(camera.matrixWorldInverse);
@@ -458,6 +379,11 @@ function onChapterComplete() {
   const key = (hard ? 'hard:' : '') + run.def.id;
   save.best[key] = Math.max(save.best[key] || 0, score);
   if (i + 1 >= CHAPTERS.length) save.cleared = true;
+  // save v2: best grade of every stop and longest run of kills, per chapter (v1 saves only lack the fields)
+  save.v = 2;
+  const order = 'SABCD', old = (save.grades ||= {})[key] || [];
+  save.grades[key] = (run.game.grades || []).map((g, n) => (old[n] && order.indexOf(old[n]) < order.indexOf(g) ? old[n] : g));
+  (save.combo ||= {})[key] = Math.max(save.combo[key] || 0, run.game.score.bestStreak || 0);
   persist();
   const last = i + 1 >= CHAPTERS.length;
   setTimeout(() => {
@@ -523,35 +449,6 @@ function scorePop(ev, g) {
   setTimeout(() => el.remove(), 900);
 }
 
-// ---- camera ----
-const tmpLook = new THREE.Vector3();
-function placeCamera(dt) {
-  const g = run.game;
-  const p = G.playerPos(g);
-  const bob = g.phase === 'riding' ? Math.sin(g.t * 9) * 0.025 : 0;
-  camera.position.set(p[0], p[1] - 0.75 * g.player.duck + bob, p[2]);
-  const target = cameraLook(g.rider, g.rail);
-  tmpLook.set(target[0], target[1], target[2]);
-  if (!run.look) run.look = tmpLook.clone();
-  run.look.lerp(tmpLook, 1 - Math.exp(-dt * 4));
-  camera.lookAt(run.look);
-  // the view turns with the aim (about 24 degrees each way, 13 up and down), plus a recoil nudge
-  const k = 1 - Math.exp(-dt * 14);
-  run.aim ||= { x: 0, y: 0 };
-  run.aim.x += (mouse.ndc.x - run.aim.x) * k;
-  run.aim.y += (mouse.ndc.y - run.aim.y) * k;
-  run.punch = Math.max(0, (run.punch || 0) - dt * 7);
-  camera.rotateY(-run.aim.x * 0.42);
-  camera.rotateX(run.aim.y * 0.23 + run.punch * run.punch * 0.018);
-  if (run.shake > 0 && !settings.shake) run.shake = 0;
-  if (run.shake > 0) {
-    run.shake = Math.max(0, run.shake - dt);
-    const s = run.shake * 0.08;
-    camera.rotateZ((Math.random() - 0.5) * s);
-    camera.rotateX((Math.random() - 0.5) * s);
-  }
-}
-
 // ---- light-count padding ----
 // three.js recompiles every material when the number of point lights changes (drops, braziers,
 // lamps and hearts come and go), which froze the game for seconds. Keep the count constant with
@@ -591,7 +488,7 @@ async function prewarm() {
   // Keep them (hidden): disposing would release the freshly compiled programs.
   const added = scene.children.filter((c) => !before.has(c) && !c.userData.pad);
   for (const c of added) c.visible = false;
-  if (run) { run.warm = tmp; run.warmed = added; } else tmp.dispose();
+  if (run) { run.warm = tmp; run.warmed = added.concat(run.setPieces.warm ?? []); } else tmp.dispose();
 }
 
 // Compiling is not enough: GPU drivers finish a shader the first time it draws something, which
@@ -630,17 +527,32 @@ function actionFeedback() {
   if (++aimTick % 4 === 0) { const h = pick().hit; fb.target(!!h && !down); }
 }
 
+// What the player can see: the camera's heading and half its horizontal field of view.
+const viewDir = new THREE.Vector3();
+function viewCone() {
+  camera.getWorldDirection(viewDir);
+  return { fwd: viewDir.toArray(), half: Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect) };
+}
+// edge marks for enemies about to strike from outside the view, and a sound when a new wind-up starts there
+let heard = new Set();
+function warnThreats() {
+  const list = threats(run.game.enemies, viewCone(), G.playerPos(run.game));
+  fb.edges(list);
+  for (const t of list) if (t.reason === 'windup' && !heard.has(t.id)) audio.play('threat', { pan: Math.sin(t.angle) });
+  heard = new Set(list.filter((t) => t.reason === 'windup').map((t) => t.id));
+}
 const STEP = 1 / 60;
 let acc = 0, last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (run && !paused) {
+  if (run && !flow.paused) {
     acc += dt;
     let steps = 0;
     while (acc >= STEP && steps < 5) {
       input.duck = input.duckKey || input.duckMouse;
+      input.view = viewCone();
       const r = G.updateGame(run.game, STEP, input);
       run.game = r.game;
       input.flare = false;
@@ -649,27 +561,37 @@ function frame(now) {
       acc -= STEP; steps++;
     }
     if (steps === 5) acc = 0;
-    if (queued && run.game.player.cooldown <= 0) { queued = false; shoot(); }
+    if (shooter.queued && run.game.player.cooldown <= 0) { shooter.queued = false; shooter.shoot(); }
     actionFeedback();
+    warnThreats();
   }
   vmScene.visible = !!run; // no hands over the title backdrop
   if (!run && attract) safe('attract', () => updateAttract(dt));
   if (run) {
     const g = run.game;
     placeCamera(dt);
-    safe('world', () => run.world.update(dt, g));
+    safe('world', () => run.world.update(dt, g, settings.calmFlash));
     safe('actors', () => run.actors.sync(g, dt));
     safe('fx', () => run.fx.sync(g, dt));
     safe('boss', () => run.bossView.sync(g, dt));
+    safe('pieces', () => run.setPieces.sync(g, dt));
     safe('vm', () => vm.update(dt, g, mouse.ndc));
     if (lanternLight && run.def.set !== 'town') lanternLight.intensity *= 0.6; // claude: interiors are close; dimmer lamp
-    if (lanternLight) { lanternLight.position.set(-0.45, 0.2 - 0.15 * g.player.duck, 0.55); vmGlow.intensity = lanternLight.intensity * 0.02; vmKey.intensity = g.player.oil > 0 ? 3 * Math.min(1, lanternLight.intensity / 50) : 0; } // claude: light from just behind the shoulder, no blow-out at arm's length
+    if (lanternLight) { lanternLight.position.set(settings.hand ? 0.45 : -0.45, 0.2 - 0.15 * g.player.duck, 0.55); vmGlow.intensity = lanternLight.intensity * 0.02; vmKey.intensity = g.player.oil > 0 && !g.player.shut ? 3 * Math.min(1, lanternLight.intensity / 50) : 0; } // claude: light from just behind the shoulder, no blow-out at arm's length
     cartWall.position.y = -1.1 + 0.62 * g.player.duck; cartWall.rotation.x = -0.15 + 0.1 * g.player.duck;
     if (vmCam.aspect !== camera.aspect) { vmCam.aspect = camera.aspect; vmCam.updateProjectionMatrix(); }
     hud.update(g, run.def);
-    if (!paused) hints.update(g);
+    if (!flow.paused) hints.update(g);
     const buck = g.player.buck || 0;
-    if (buckEl.dataset.n !== String(buck)) { buckEl.dataset.n = String(buck); buckEl.textContent = buck ? `Buckshot · ${buck}` : ''; }
+    if (buckEl.dataset.n !== String(buck)) { buckEl.dataset.n = String(buck); buckEl.textContent = ''; for (let i = 0; i < buck; i++) buckEl.appendChild(document.createElement('i')); }
+    for (const e of g.enemies) { // a Shade hisses once when light catches it
+      if (e.type === 'shade' && e.lit && !run.litShades.has(e.id)) audio.play('freezeHiss');
+      if (e.type === 'shade') e.lit ? run.litShades.add(e.id) : run.litShades.delete(e.id);
+    }
+    if (!!g.player.shut !== !!run.wasShut) { run.wasShut = !!g.player.shut; audio.play('shutter'); }
+    if (run.wasShut && g.player.breath === 0 && !run.outOfBreath) fb.say('You gasp. They hear you.', '#ff6a50', 1400);
+    run.outOfBreath = run.wasShut && g.player.breath === 0;
+    scene.fog.density = 0.045 * (1 + 0.25 * (g.player.dark || 0));
     audio.update(dt, g);
     run.flash = Math.max(0, (run.flash || 0) - dt * 4);
     if (run.flashFigs) { const on = run.flash > 0.35; for (const gr of run.flashFigs.groups) gr.visible = on; }
@@ -682,13 +604,20 @@ function frame(now) {
     stage.setPost({
       oil01: g.player.oil / 100,
       hurt01: Math.min(1, g.player.hurt / 0.6),
-      flash01: run.flash,
+      flash01: run.flash * (settings.calmFlash ? 0.2 : 1),
       gutter01: isGuttering(g.player) ? 1 - g.player.oil / 25 : 0,
     });
   }
+  if (zones && run) { scene.updateMatrixWorld(); zones.update(pickTargets()); }
   balanceLights();
   adaptResolution(dt);
   stage.render(dt);
+}
+
+let zones = null;
+function showZones(on) {
+  if (on) zones ||= createZoneOverlay(scene);
+  else { zones?.dispose(); zones = null; }
 }
 
 // Dynamic resolution: drop the pixel ratio when frames run long, raise it again when there is headroom.
@@ -707,7 +636,7 @@ function adaptResolution(dt) {
   else if (avg < 0.0145 && pr < max) next = Math.min(max, pr + 0.1);
   if (next !== pr) stage.resize(next);
   // Already at the lowest resolution and still slow: say why it feels heavy and what to do (once).
-  else if (avg > 0.028 && run && !paused && settings.quality > 0 && !warnedSlow) {
+  else if (avg > 0.028 && run && !flow.paused && settings.quality > 0 && !warnedSlow) {
     warnedSlow = true;
     fb.say('This machine is running slowly. Choose Graphics: Low in Settings (Esc)', '#ffd08a', 6000);
   }
@@ -730,4 +659,4 @@ requestAnimationFrame(frame);
 screens.showTitle?.();
 startAttract();
 loadEl.hidden = true;
-window.__lf = { get run() { return run; }, startChapter, stage, vm, THREE, G, dispatch, hints, audio }; // debug handle // debug handle
+window.__lf = { get run() { return run; }, startChapter, stage, vm, THREE, G, dispatch, hints, audio, pick, pickTargets, shoot: () => shooter.shoot(), placeCamera, mouse, setPaused, zones: showZones }; // debug handle

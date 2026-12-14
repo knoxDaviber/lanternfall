@@ -1,3 +1,4 @@
+import { SETTING_ROWS } from './settings.js';
 /**
  * LANTERNFALL — src/ui/screens.js
  *
@@ -71,7 +72,7 @@ const RANK_TIERS = [
   { min: 25000, letter: 'B' },
   { min: 12000, letter: 'C' },
 ];
-const RANK_SCALE = 1.25; // claude: chapters score 45-80k; S needs a near-perfect run
+const RANK_SCALE = 1.4; // claude: chapters score 45-80k; S needs a near-perfect run
 
 const NOTICE_LINES = [
   'The lamp in No. 4 shaft is out.',
@@ -81,7 +82,7 @@ const NOTICE_LINES = [
 
 const CONTROLS_NOTE =
   'Mouse to aim · Left click to fire · Hold Space or right mouse to duck and reload · ' +
-  'Q to flare the lamp · Esc to pause';
+  'Q to flare the lamp · Hold E to shutter it · Esc to pause';
 
 /* --- tiny DOM helpers ---------------------------------------------------- */
 
@@ -182,6 +183,9 @@ export function createScreens(root, handlers) {
     teardown();
     host.textContent = '';
     current = name;
+    // a screen with buttons needs the real cursor: drop pointer lock and the HUD's cursor:none
+    document.exitPointerLock?.();
+    document.body.style.cursor = '';
     host.dataset.screen = name; // claude: lets the title show the town behind it
 
     const page = el('div', 'lf-scr-page');
@@ -345,6 +349,9 @@ export function createScreens(root, handlers) {
         hideAll();
       }));
       nav.appendChild(link('Settings', null, () => showSettings(showPause)));
+      nav.appendChild(link('Start the chapter again', null, () => {
+        if (typeof h.onRestart === 'function') h.onRestart();
+      }));
       nav.appendChild(link('Abandon the descent', null, () => {
         if (typeof h.onQuit === 'function') h.onQuit();
       }));
@@ -360,21 +367,16 @@ export function createScreens(root, handlers) {
       page.appendChild(heading('Settings.'));
       page.appendChild(el('div', 'lf-scr-rule'));
       const st = typeof h.getSettings === 'function' ? h.getSettings() : {};
-      const rows = [
-        ['Graphics', 'quality', [['Low', 0], ['Medium', 1], ['High', 2]]],
-        ['Lamp', 'easy', [['Steady', 1], ['Lamp-bearer', 0]]],
-        ['Volume', 'volume', [['Off', 0], ['Low', 0.35], ['Normal', 0.7], ['Full', 1]]],
-        ['Screen shake', 'shake', [['Off', 0], ['On', 1]]],
-        ['Film grain', 'grain', [['Off', 0], ['On', 1]]],
-      ];
-      for (const [label, key, opts] of rows) {
+      for (const { label, key, opts } of SETTING_ROWS) {
         const row = el('div', 'lf-scr-row');
         row.appendChild(el('span', 'lf-scr-row-label', label));
         const val = el('span', 'lf-scr-row-value');
         for (const [name, v] of opts) {
           const a = link(name, st[key] === v ? 'lf-scr-opt lf-scr-opt--on' : 'lf-scr-opt', () => {
             if (typeof h.setSetting === 'function') h.setSetting(key, v);
+            const at = layer.scrollTop; // the list is taller than the screen: stay on the row just changed
             showSettings(back);
+            layer.scrollTop = at;
           });
           val.appendChild(a);
         }
@@ -460,6 +462,9 @@ export function createScreens(root, handlers) {
       ledger.appendChild(ledgerRow('Accuracy', accuracyText(score)));
       ledger.appendChild(ledgerRow('Hollows put down', String(score.kills || 0)));
       ledger.appendChild(ledgerRow('Oil left', oilText(game)));
+      ledger.appendChild(ledgerRow('Best run without a miss', String(score.bestStreak || 0)));
+      if (game?.findsTotal) ledger.appendChild(ledgerRow('Finds', `${game.finds}/${game.findsTotal}`));
+      if (game?.grades?.length) ledger.appendChild(ledgerRow('Stops', game.grades.join(' ')));
       page.appendChild(ledger);
 
       const rankWrap = el('div', 'lf-scr-rank-wrap');

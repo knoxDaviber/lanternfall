@@ -1,0 +1,39 @@
+// Camera placement: on the rail, turning with the aim, plus recoil and shake.
+import * as THREE from 'three';
+import * as G from '../core/game.js';
+import { cameraLook } from '../core/rail.js';
+
+const tmpLook = new THREE.Vector3();
+const TURN_RATE = 3.5; // rad/s: a half turn takes about a second
+export function placeCamera(run, dt, { camera, mouse, settings }) {
+  const g = run.game;
+  const p = G.playerPos(g);
+  const bob = g.phase === 'riding' && !settings.calmMotion ? Math.sin(g.t * 9) * 0.025 : 0;
+  camera.position.set(p[0], p[1] - 0.75 * g.player.duck + bob, p[2]);
+  const target = cameraLook(g.rider, g.rail);
+  // Only the game turns you round (the looks back down the line). Ease the angles, not the look point:
+  // a point easing from ahead to behind goes through your own head and flips the view in one frame.
+  const tx = target[0] - p[0], ty = target[1] - p[1], tz = target[2] - p[2];
+  const yaw = Math.atan2(tx, tz), pitch = Math.atan2(ty, Math.hypot(tx, tz));
+  run.look ||= { yaw, pitch };
+  const ease = 1 - Math.exp(-dt * 4), turn = Math.atan2(Math.sin(yaw - run.look.yaw), Math.cos(yaw - run.look.yaw));
+  run.look.yaw += Math.max(-TURN_RATE * dt, Math.min(TURN_RATE * dt, turn * ease));
+  run.look.pitch += (pitch - run.look.pitch) * ease;
+  const flat = Math.cos(run.look.pitch);
+  camera.lookAt(tmpLook.set(Math.sin(run.look.yaw) * flat, Math.sin(run.look.pitch), Math.cos(run.look.yaw) * flat).add(camera.position));
+  // the view turns with the aim (about 24 degrees each way, 13 up and down), plus a recoil nudge
+  const k = 1 - Math.exp(-dt * 14);
+  run.aim ||= { x: 0, y: 0 };
+  run.aim.x += (mouse.ndc.x - run.aim.x) * k;
+  run.aim.y += (mouse.ndc.y - run.aim.y) * k;
+  run.punch = Math.max(0, (run.punch || 0) - dt * 7);
+  camera.rotateY(-run.aim.x * 0.42 * settings.turn);
+  camera.rotateX(run.aim.y * 0.23 * settings.turn + (settings.calmMotion ? 0 : run.punch * run.punch * 0.018));
+  if (run.shake > 0 && (!settings.shake || settings.calmMotion)) run.shake = 0;
+  if (run.shake > 0) {
+    run.shake = Math.max(0, run.shake - dt);
+    const s = run.shake * 0.08;
+    camera.rotateZ((Math.random() - 0.5) * s);
+    camera.rotateX((Math.random() - 0.5) * s);
+  }
+}

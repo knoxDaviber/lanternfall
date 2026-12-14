@@ -6,13 +6,14 @@ export function classifyShot(events) {
   const has = (t) => events.some((e) => e.type === t);
   if (!has('shot')) return null;
   const kill = events.find((e) => e.type === 'killed');
-  if (kill) return { kind: kill.headshot ? 'head' : 'kill' }; // the HUD already says "head"
+  if (kill) return { kind: kill.headshot ? 'head' : 'kill', zone: kill.headshot ? 'head' : 'body' }; // the HUD already says "head"
   if (has('innocentHit')) return { kind: 'bad', text: 'A lamplighter! Do not shoot them' };
   if (has('passThrough')) return { kind: 'blocked', text: 'No effect. It can only be hurt in the light' };
   if (has('heartShielded')) return { kind: 'blocked', text: 'Shielded' };
   if (has('heartBroken')) return { kind: 'kill', text: 'Heart broken' };
   if (has('miss')) return { kind: 'miss' };
-  return { kind: 'hit' };
+  const hurt = events.find((e) => e.type === 'hurt');
+  return hurt ? { kind: 'hit', zone: hurt.zone || 'body' } : { kind: 'hit' };
 }
 
 const MARK = {
@@ -29,6 +30,14 @@ export function createFeedback(root) {
   };
   const full = 'position:fixed;inset:0;pointer-events:none;';
   const layer = make(root, full + 'z-index:40');
+  // threats out of view: ragged amber scratches down that edge (a shape, not only a colour)
+  const edge = [-1, 1].map((side) => make(layer, `position:fixed;top:18%;bottom:18%;width:7vmin;opacity:0;pointer-events:none;${side < 0 ? 'left' : 'right'}:0;` +
+    'background:repeating-linear-gradient(' + (side < 0 ? 62 : -62) + 'deg,transparent 0 22px,rgba(255,176,74,.9) 22px 26px,transparent 26px 37px,rgba(255,120,50,.7) 37px 39px);' +
+    `-webkit-mask:linear-gradient(${side < 0 ? 90 : 270}deg,#000,transparent);mask:linear-gradient(${side < 0 ? 90 : 270}deg,#000,transparent)`));
+  const lore = make(layer, 'position:fixed;left:50%;bottom:14%;transform:translateX(-50%);width:min(30em,80vw);text-align:center;opacity:0;color:#d9cfbf;' +
+    "font:italic calc(22px * var(--lf-ui,1))/1.35 'IM Fell English',serif;text-shadow:0 0 6px #000,0 1px 2px #000");
+  const stamp = make(layer, 'position:fixed;right:14%;top:24%;width:1.5em;text-align:center;opacity:0;pointer-events:none;color:#c8452f;' +
+    "border:5px double currentColor;font:calc(84px * var(--lf-ui,1))/1.4 'IM Fell English SC',serif;text-shadow:0 0 8px #000");
   const red = make(layer, full + 'opacity:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(150,20,12,.85))');
   const arc = make(layer, 'position:fixed;left:50%;top:50%;width:46vmin;height:46vmin;margin:-23vmin 0 0 -23vmin;border-radius:50%;opacity:0;' +
     'border:6px solid transparent;border-top-color:#e0321e;pointer-events:none');
@@ -43,6 +52,10 @@ export function createFeedback(root) {
   for (const r of [45, 135, 225, 315]) {
     make(mark, `position:absolute;left:50%;top:50%;width:3px;height:11px;margin:-5.5px 0 0 -1.5px;background:currentColor;transform:rotate(${r}deg) translateY(-15px)`);
   }
+  // "no effect" is a grey cross, a different shape from the four hit ticks
+  const nox = make(cross, 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);opacity:0;pointer-events:none;' +
+    'font:40px/1 serif;text-shadow:0 0 4px #000;zoom:var(--lf-ui,1)');
+  nox.textContent = '\u00d7';
   const ring = make(cross, 'position:absolute;inset:-12px;border-radius:50%;display:none;zoom:var(--lf-ui,1);' +
     '-webkit-mask:radial-gradient(closest-side,transparent 78%,#000 80%);mask:radial-gradient(closest-side,transparent 78%,#000 80%)');
 
@@ -54,6 +67,11 @@ export function createFeedback(root) {
   return {
     marker(kind) {
       const [color, scale] = MARK[kind] || MARK.hit;
+      if (kind === 'blocked') {
+        nox.style.color = color;
+        fade(nox, [{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], 500);
+        return;
+      }
       mark.style.color = color;
       fade(mark, [{ opacity: 1, transform: `scale(${scale * 1.35})` }, { opacity: 1, transform: `scale(${scale})`, offset: 0.4 }, { opacity: 0, transform: `scale(${scale})` }], kind === 'miss' ? 220 : 340);
     },
@@ -63,6 +81,14 @@ export function createFeedback(root) {
       fade(dot, refused
         ? [{ transform: 'translateX(-7px)', borderColor: '#ff4a32' }, { transform: 'translateX(7px)', borderColor: '#ff4a32' }, { transform: 'translateX(-4px)', borderColor: '#ff4a32' }, { transform: 'none' }]
         : [{ transform: 'scale(1.9)', borderColor: '#ffd9a0' }, { transform: 'scale(1)' }], refused ? 260 : 150);
+    },
+    /** a number that rises from a point on screen (the score, at a popped head) */
+    pop(x, y, text) {
+      const n = make(layer, `position:fixed;left:${x}px;top:${y}px;transform:translate(-50%,-100%);color:#ffae3b;` +
+        "font:calc(30px * var(--lf-ui,1)) 'IM Fell English SC',serif;text-shadow:0 0 6px #000,0 2px 3px #000;white-space:nowrap");
+      n.textContent = text;
+      n.animate([{ opacity: 1, translate: '0 0' }, { opacity: 1, offset: 0.6 }, { opacity: 0, translate: '0 -40px' }],
+        { duration: 800, easing: 'ease-out' }).onfinish = () => n.remove();
     },
     target(on) { cross.classList.toggle('lf-cross--on', on); },
     say(text, color = '#e8dfce', ms = 1100) {
@@ -79,6 +105,26 @@ export function createFeedback(root) {
       cover.style.display = text ? 'block' : 'none';
       if (text && cover.textContent !== text) cover.textContent = text;
     },
+    /** a found scrap: the words, then how many of the chapter's finds you hold */
+    lore(text, count) {
+      lore.textContent = text;
+      make(lore, 'font-size:.75em;color:#ffae3b;margin-top:4px').textContent = count;
+      fade(lore, [{ opacity: 0 }, { opacity: 1, offset: 0.06 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }], 5200);
+    },
+    /** the stop's grade, stamped on the ledger: a tilted boxed letter that lands and fades */
+    stamp(letter) {
+      stamp.textContent = letter;
+      fade(stamp, [{ opacity: 0, transform: 'rotate(-9deg) scale(2.2)' }, { opacity: 1, transform: 'rotate(-9deg) scale(1)', offset: 0.12 },
+        { opacity: 1, transform: 'rotate(-9deg) scale(1)', offset: 0.75 }, { opacity: 0, transform: 'rotate(-9deg) scale(1)' }], 1900);
+    },
+    /** list from core threats(): {angle, reason}. Wind-ups burn brighter than mere closeness. */
+    edges(list) {
+      const flicker = 0.75 + 0.25 * Math.sin(performance.now() / 45);
+      edge.forEach((el, i) => {
+        const on = list.filter((t) => (t.angle < 0 ? 0 : 1) === i);
+        el.style.opacity = on.length ? (on.some((t) => t.reason === 'windup') ? 1 : 0.5) * flicker : 0;
+      });
+    },
     /** angle: 0 ahead, +pi/2 right, pi behind. null = no known direction */
     damage(amount, angle) {
       fade(red, [{ opacity: Math.min(1, 0.45 + amount / 30) }, { opacity: 0 }], 600);
@@ -87,6 +133,6 @@ export function createFeedback(root) {
         fade(arc, [{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], 900);
       }
     },
-    reset() { this.reload(null); this.cover(''); this.target(false); },
+    reset() { this.edges([]); this.reload(null); this.cover(''); this.target(false); },
   };
 }

@@ -41,6 +41,7 @@ export default {
   subtitle: 'Shaft No. 4, where the men went down',
   set: 'mine',
   outdoor: false,
+  dark: [0.3, 0.6], // 0 open sky .. 1 the deep: shorter light, faster burn
   speed: 4.5,
 
   track: [
@@ -86,9 +87,10 @@ export default {
         clock: 40,
         look: [0, 1.5, 20],
         braziers: [{ id: 'm3a', at: [3, 1.2, 7], radius: 5.5 }],
+        blockers: [[1.5, 8]], // crates: the dead walk round them
         spawns: [
           { type: 'hollow', at: [0, 0, 22], delay: 0, count: 7, stagger: 0.5, spread: [2.5, 0, 0] },
-          { type: 'hollow', at: [-1.5, 0, 12], delay: 3, count: 5, stagger: 0.6, spread: [2, 0, 0] },
+          { type: 'hollow', door: -1, at: [0, 0, 12], delay: 3, count: 5, stagger: 0.6 },
         ],
       },
     },
@@ -148,7 +150,7 @@ export default {
             path: [[-3, 0, 9], [-1, 0, 8.5], [1.5, 0, 9.5], [3, 0, 10.5]],
           },
           { type: 'hollow', at: [0, 0, 18], delay: 6, count: 5, stagger: 1.6, spread: [2, 0, 0] },
-          { type: 'hollow', at: [1, 0, 11], delay: 13, count: 2, stagger: 1.2, spread: [1.5, 0, 0] },
+          { type: 'hollow', door: 1, at: [0, 0, 11], delay: 13, count: 2, stagger: 1.2 },
         ],
       },
     },
@@ -223,6 +225,7 @@ export default {
       stop: {
         clock: 34,
         look: [0, 1.6, 18],
+        blockers: [[-1.5, 9]], // crates: the dead walk round them
         spawns: [
           { type: 'hollow', at: [0, 0, 22], delay: 0, count: 7, stagger: 0.45, spread: [2.5, 0, 0] },
           { type: 'hollow', at: [-3, 0, 2], delay: 9, count: 4, stagger: 0.6, spread: [0, 0, 0.8] },

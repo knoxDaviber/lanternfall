@@ -56,6 +56,7 @@ export default {
   subtitle: 'Seam No. 9, under the black water',
   set: 'mine',
   outdoor: false,
+  dark: [0.6, 0.85], // 0 open sky .. 1 the deep: shorter light, faster burn
   speed: 4.3,
 
   track: [
@@ -69,6 +70,7 @@ export default {
       stop: {
         clock: 40,
         look: [0, 1.2, 15],
+        blockers: [[1.5, 7]], // crates: the dead walk round them
         spawns: [
           { type: 'hollow', at: [0, -0.5, 10], delay: 0, count: 6, stagger: 1.0, spread: [2, 0, 0.5] },
           { type: 'hollow', at: [0, 0, 18], delay: 4, count: 5, stagger: 0.9, spread: [2.5, 0, 0] },
@@ -86,8 +88,8 @@ export default {
         clock: 42,
         look: [0, 1.1, 13],
         spawns: [
-          { type: 'hollow', at: [-2.5, -1, 8], delay: 0, count: 4, stagger: 0.7, spread: [1, 0, 0.5] },
-          { type: 'hollow', at: [2.5, -1, 11], delay: 2, count: 4, stagger: 0.7, spread: [1, 0, 0.5] },
+          { type: 'hollow', door: -1, at: [0, 0, 9], delay: 0, count: 4, stagger: 0.7 },
+          { type: 'hollow', door: 1, at: [0, 0, 11], delay: 2, count: 4, stagger: 0.7 },
           { type: 'hollow', at: [0, -0.5, 16], delay: 5, count: 5, stagger: 0.6, spread: [2.5, 0, 0] },
         ],
       },
@@ -190,6 +192,7 @@ export default {
       stop: {
         clock: 46,
         look: [0, 1.5, 17],
+        blockers: [[-1.6, 6], [1.8, 7]], // crates: the dead walk round them
         spawns: [
           { type: 'hollow', at: [0, -0.5, 20], delay: 0, count: 9, stagger: 0.45, spread: [2.5, 0, 0] },
           { type: 'hollow', at: [-1, -1, 10], delay: 4, count: 4, stagger: 0.6, spread: [2, 0, 0.5] },
@@ -240,8 +243,8 @@ export default {
             delay: 1.5,
             path: [[-3, 0, 9], [-1, 0, 8.5], [1.5, 0, 10], [3, 0, 12]],
           },
-          { type: 'hollow', at: [-2, -1, 10], delay: 5, count: 5, stagger: 1.0, spread: [1.5, 0, 0.5] },
-          { type: 'hollow', at: [2, -1, 14], delay: 10, count: 5, stagger: 0.9, spread: [1.5, 0, 0.5] },
+          { type: 'hollow', door: -1, at: [0, 0, 10], delay: 5, count: 5, stagger: 1.0 },
+          { type: 'hollow', door: 1, at: [0, 0, 14], delay: 10, count: 5, stagger: 0.9 },
         ],
       },
     },

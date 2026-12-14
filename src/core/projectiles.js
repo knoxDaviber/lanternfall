@@ -74,7 +74,7 @@ export function updateProjectiles(list, dt, playerPos, exposed) {
     } else {
       const base = n.base != null ? n.base : p.pos[1];
       n.pos = [n.pos[0], base + DROP_BOB_AMP * Math.sin(n.t * DROP_BOB_FREQ), n.pos[2]];
-      if (n.t >= DROP_LIFE) {
+      if (n.item !== 'find' && n.t >= DROP_LIFE) { // finds wait for as long as the stop does
         n.alive = false;
         events.push({ type: 'dropFaded', id: n.id });
       }
@@ -103,7 +103,8 @@ export function shootProjectile(list, id) {
 
   const p = src[idx];
   const events = p.kind === 'drop'
-    ? [p.item === 'shells' ? { type: 'shells', id: p.id, amount: 8 } : { type: 'oil', id: p.id, amount: p.size || 0 }]
+    ? [p.item === 'find' ? { type: 'find', id: p.id, reward: p.find.kind, text: p.find.text }
+      : p.item === 'shells' ? { type: 'shells', id: p.id, amount: 8 } : { type: 'oil', id: p.id, amount: p.size || 0 }]
     : [{ type: 'spitShot', id: p.id }];
 
   const out = src.filter((_, i) => i !== idx);

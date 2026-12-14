@@ -4,7 +4,7 @@ const kindTable = {
   stone:   { file: 'stone.jpg',   metres: 2.0, amount: 0.8,  gain: 1.0,  desat: 0.4 },
   rock:    { file: 'rock.jpg',    metres: 2.5, amount: 0.85, gain: 1.0,  desat: 0.4 },
   timber:  { file: 'timber.jpg',  metres: 1.4, amount: 0.8,  gain: 0.8,  desat: 0.5, turn: true },
-  plaster: { file: 'plaster.jpg', metres: 2.0, amount: 0.6,  gain: 0.85, desat: 0.5 },
+  plaster: { file: 'plaster.jpg', metres: 2.0, amount: 0.85,  gain: 0.85, desat: 0.5 },
   cloth:   { file: 'cloth.jpg' },
   skin:    { file: 'skin.jpg' }
 };

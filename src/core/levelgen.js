@@ -23,6 +23,8 @@
 
 import { add, dist, len, norm, scale, sub } from './vec.js';
 import { makeRail } from './rail.js';
+import { ENEMY_TYPES } from './enemies.js';
+import { floorAt, fixSpawn, isFree, segmentBlocked } from './layout.js';
 
 const DEG = Math.PI / 180;
 const EPS = 1e-9;
@@ -30,6 +32,10 @@ const STEP_M = 4;        // metres per emitted track point (spec: ceil(len / 4))
 const U_NUDGE = 1e-4;    // keeps stop u strictly ascending when two stops coincide
 const START_HEADING = 0; // radians; 0 == direction [0,0,-1]
 const UP = [0, 1, 0];
+// metres of open ground either side of the rail: tunnel wall (mine), house fronts (town)
+export const HALF_WIDTH = { mine: 2.9, town: 4.4 };
+const BLOCKER_HALF = 0.6; // a crate stack 1.2 m square
+const BLOCKER_H = 1.1;    // low enough to see a head over it
 
 function num(v, dflt = 0) {
   const n = Number(v);
@@ -146,21 +152,79 @@ function cumulative(points) {
   return cum;
 }
 
-function compileSpawns(spawns, origin, ahead) {
+/** Squeeze a local point's sideways offset into the corridor, keeping left/right order.
+ *  Applies to every mine/town spawn, path and brazier, not only hidden ones. */
+function squeeze(p, half) {
+  const [r, u, a] = v3(p);
+  if (!half || Math.abs(r) <= 1.5) return [r, u, a];
+  const k = (half - 0.4 - 1.5) / 10.5; // 12 m out lands on the corridor edge
+  return [Math.sign(r) * (1.5 + (Math.min(Math.abs(r), 12) - 1.5) * k), u, a];
+}
+
+/** A hidden spot (outside the lane) is moved to one the player can see from the stop. */
+function place(layout, view, p) {
+  const eye = [view.origin[0], view.origin[1] + 1.6, view.origin[2]];
+  // only move hidden spawns: flankers and rear spawns in the open stay where they were authored
+  if (isFree(layout, p[0], p[2]) && !segmentBlocked(layout, eye, [p[0], p[1] + 1.4, p[2]])) return p;
+  return fixSpawn(layout, view, p);
+}
+
+/** Seconds of walking a spawn lost by being pulled in from `from` to `to` (keeps arrival timing). */
+function lostTime(type, origin, from, to) {
+  const speed = ENEMY_TYPES[type] && ENEMY_TYPES[type].speed;
+  return speed ? Math.max(0, dist(origin, from) - dist(origin, to)) / speed : 0;
+}
+
+/** Point and heading `a` metres along the track past point `index` (the last heading carries on). */
+function alongTrack(points, index, a) {
+  let left = a;
+  let i = index;
+  for (; i + 2 < points.length && dist(points[i], points[i + 1]) < left; i++) left -= dist(points[i], points[i + 1]);
+  const next = points[i + 1] || add(points[i], frameAt(points, i).ahead);
+  const dir = norm(sub(next, points[i]));
+  return { pos: add(points[i], scale(dir, left)), dir };
+}
+
+/** A spawn `door: -1|1` steps out of a side doorway or tunnel mouth, `at[2]` metres up the track. */
+function doorSpawn(s, track, layout) {
+  const { pos, dir } = alongTrack(track.points, track.index, num(s.at && s.at[2]));
+  const right = norm(cross(dir, UP));
+  const side = Math.sign(s.door);
+  const at = (off) => add(pos, scale(right, side * off));
+  const door = { pos: at(layout.halfWidth - 0.15), face: [-side * right[0], -side * right[2]] };
+  if (!layout.doors.some((d) => dist(d.pos, door.pos) < 1)) layout.doors.push(door);
+  return at(layout.halfWidth - 0.6);
+}
+
+function compileSpawns(spawns, origin, ahead, layout, view, track) {
   if (!Array.isArray(spawns)) return [];
   return spawns.map((s) => {
     const out = {
       type: s && s.type,
-      pos: localToWorld(origin, ahead, (s && s.at) || [0, 0, 0]),
+      pos: s && s.door && layout.halfWidth ? doorSpawn(s, track, layout)
+        : place(layout, view, localToWorld(origin, ahead, squeeze((s && s.at) || [0, 0, 0], layout.halfWidth))),
       groundY: origin[1], // claude: lets enemies settle onto the floor
       delay: num(s && s.delay),
     };
+    for (const k of ['safe', 'tell', 'escort', 'prey']) if (s?.[k] !== undefined) out[k] = s[k];
+    const lost = s && (s.path || s.door) ? 0 : lostTime(out.type, origin, localToWorld(origin, ahead, (s && s.at) || [0, 0, 0]), out.pos);
+    out.delay += lost;
     if (Array.isArray(s.path)) {
-      out.path = s.path.map((p) => localToWorld(origin, ahead, p));
+      out.path = s.path.map((p) => localToWorld(origin, ahead, squeeze(p, layout.halfWidth))); // cross inside the lane
     }
     if (s && s.count !== undefined && s.count !== null) out.count = num(s.count, 1);
     if (s && s.stagger !== undefined && s.stagger !== null) out.stagger = num(s.stagger);
-    if (s && s.spread) {
+    if (s && s.door && layout.halfWidth) {
+      out.spread = [0, 0, 0]; // one after another through the same door
+    } else if (layout.halfWidth && out.count > 1) {
+      // fit the whole line inside the corridor: place its far end too, then divide the gap evenly
+      const at = v3((s.at) || [0, 0, 0]);
+      const end = add(at, scale(v3(s.spread || [0.8, 0, 0]), out.count - 1));
+      const far = place(layout, view, localToWorld(origin, ahead, squeeze(end, layout.halfWidth)));
+      out.spread = scale(sub(far, out.pos), 1 / (out.count - 1));
+      const farLost = lostTime(out.type, origin, localToWorld(origin, ahead, end), far);
+      out.stagger = Math.max(0, num(s.stagger ?? 0.4) + (farLost - lost) / (out.count - 1));
+    } else if (s && s.spread) {
       // Same basis, no origin: `spread` is an offset, not a position.
       out.spread = localToWorld([0, 0, 0], ahead, s.spread);
     }
@@ -168,20 +232,27 @@ function compileSpawns(spawns, origin, ahead) {
   });
 }
 
-function compileBraziers(braziers, origin, ahead) {
+function compileBraziers(braziers, origin, ahead, half) {
   if (!Array.isArray(braziers)) return null;
   const out = braziers.map((b) => ({
     id: b && b.id,
-    center: localToWorld(origin, ahead, (b && b.at) || [0, 0, 0]),
+    center: localToWorld(origin, ahead, squeeze((b && b.at) || [0, 0, 0], half)),
     radius: num(b && b.radius),
   }));
   return out.length > 0 ? out : null;
 }
 
+/** Metres along the rail for low timbers: midway through every long enough ride. */
+function beamSpots(stops, total) {
+  const marks = [0, ...stops.map((s) => s.u * total), total];
+  return marks.slice(1).map((b, i) => [marks[i], b]).filter(([a, b]) => b - a > 16).map(([a, b]) => (a + b) / 2)
+    .filter((_, i) => i % 2 === 0); // every other long ride, so it stays a surprise
+}
+
 /**
  * compileChapter(def) → level (see the header for the level shape).
  * `def.set` is an authoring hint only and is NOT part of the level contract, so it
- * is dropped here. Stops come out in track order with strictly ascending u.
+ * is read only for the corridor width. Stops come out in track order with strictly ascending u.
  */
 export function compileChapter(def) {
   if (!def || typeof def !== 'object') {
@@ -196,6 +267,10 @@ export function compileChapter(def) {
   const cum = cumulative(points);
   const total = cum[cum.length - 1] > EPS ? cum[cum.length - 1] : rail.length;
 
+  // the ground carries on past the last rail point, so a stop at the very end still has room ahead
+  const tail = points.at(-1);
+  const beyond = add(tail, scale(frameAt(points, points.length - 1).ahead, 60));
+  const layout = { floor: [...points, beyond], blockers: [], doors: [], halfWidth: HALF_WIDTH[def.set] || 0 };
   const stops = [];
   let lastU = -1;
   for (const sp of stopPoints) {
@@ -208,14 +283,42 @@ export function compileChapter(def) {
     lastU = u;
 
     const look = Array.isArray(sdef.look) ? sdef.look : [0, 1.5, 12]; // spec default
+    const to = sub(localToWorld(frame.origin, frame.ahead, look), frame.origin);
+    const flat = norm([to[0], 0, to[2]]);
+    const view = { ...frame, ahead: len(flat) > EPS ? flat : frame.ahead };
+    for (const [r, a] of sdef.blockers || []) {
+      const { pos, dir } = alongTrack(points, sp.index, a); // r metres off the rail, even round a bend
+      const c = add(pos, scale(norm(cross(dir, UP)), r));
+      layout.blockers.push({ x0: c[0] - BLOCKER_HALF, x1: c[0] + BLOCKER_HALF, z0: c[2] - BLOCKER_HALF, z1: c[2] + BLOCKER_HALF, y: c[1], h: c[1] + BLOCKER_H });
+    }
     const stop = {
       u,
       lookAt: localToWorld(frame.origin, frame.ahead, look),
       clock: num(sdef.clock), // Assumption: a missing clock means 0 (no time pressure)
-      spawns: compileSpawns(sdef.spawns, frame.origin, frame.ahead),
+      spawns: compileSpawns(sdef.spawns, frame.origin, frame.ahead, layout, view, { points, index: sp.index }),
     };
-    const braziers = compileBraziers(sdef.braziers, frame.origin, frame.ahead);
+    const braziers = compileBraziers(sdef.braziers, frame.origin, frame.ahead, layout.halfWidth);
     if (braziers) stop.braziers = braziers;
+    const finds = (def.finds || []).filter((x) => x.stop === stops.length).map((x) => {
+      // ahead of where the stop looks: round the bend with the track, or straight back for a look behind
+      let at;
+      if (view.ahead[0] * frame.ahead[0] + view.ahead[2] * frame.ahead[2] > 0) {
+        const { pos, dir } = alongTrack(points, sp.index, x.pos[2]);
+        at = add(pos, scale(norm(cross(dir, UP)), x.pos[0]));
+      } else at = localToWorld(frame.origin, view.ahead, [x.pos[0], 0, x.pos[2]]);
+      return { id: `find-${def.id}-${x.stop}`, pos: [at[0], floorAt(layout, at[0], at[2]) + x.pos[1], at[2]], kind: x.kind, text: x.text };
+    });
+    if (finds.length) stop.finds = finds;
+    // set pieces: at = [right of the rail, height off the floor, metres up the track]
+    const pieces = (sdef.events || []).map((e, n) => {
+      const { pos, dir } = alongTrack(points, sp.index, e.at[2]);
+      const c = add(pos, scale(norm(cross(dir, UP)), e.at[0]));
+      const floor = floorAt(layout, c[0], c[2]);
+      const { at, ...rest } = e;
+      return { ...rest, id: `set-${def.id}-${stops.length}-${n}`, floor, pos: [c[0], floor + at[1], c[2]] };
+    });
+    if (pieces.length) stop.events = pieces;
+    if (sdef.chase) stop.chase = { ...sdef.chase };
     if (sdef.boss) stop.boss = { pos: localToWorld(frame.origin, frame.ahead, sdef.boss.at || [0, 0, 14]) };
     stops.push(stop);
   }
@@ -226,7 +329,10 @@ export function compileChapter(def) {
     outdoor: Boolean(def.outdoor),
     speed: num(def.speed),
     points,
+    layout,
     stops,
+    dark: def.dark || [0, 0],
+    beams: def.set === 'mine' || def.set === 'cavern' ? beamSpots(stops, total) : [],
   };
 }
 

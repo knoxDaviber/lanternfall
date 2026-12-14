@@ -14,6 +14,8 @@ export const PLAYER = {
   flareCost: 20,
   flareTime: 0.4,
   hurtTime: 0.6,
+  breath: 3, // seconds you can stay shuttered before they hear you
+  breathBack: 0.35, // seconds of breath regained per second
 };
 
 /**
@@ -55,8 +57,13 @@ export function updatePlayer(p, dt, input) {
   else duckHeld = 0;
   const ammo = duckHeld >= PLAYER.reloadDelay ? PLAYER.maxAmmo : p.ammo;
 
-  // Oil burns at a constant rate all the time (even while ducked or dead).
-  const oil = Math.max(0, p.oil - PLAYER.burnRate * dt);
+  // Shutter: the lantern is hooded. No burn, no light, and you hold your breath.
+  const shut = !!(input && input.shut) && p.oil > 0;
+  const held = p.breath ?? PLAYER.breath;
+  const breath = shut ? Math.max(0, held - dt) : Math.min(PLAYER.breath, held + PLAYER.breathBack * dt);
+
+  // Oil burns all the time (even while ducked or dead), faster the deeper you are (p.dark 0..1).
+  const oil = shut ? p.oil : Math.max(0, p.oil - PLAYER.burnRate * (1 + 0.25 * (p.dark || 0)) * dt);
 
   // Timers count down to 0.
   const cooldown = Math.max(0, p.cooldown - dt);
@@ -82,6 +89,8 @@ export function updatePlayer(p, dt, input) {
     cooldown,
     hurt,
     flare,
+    shut,
+    breath,
     darkT,
     dead,
   };
@@ -116,7 +125,7 @@ export function addOil(p, amount) {
 
 /** canFlare(p) → bool */
 export function canFlare(p) {
-  return p.oil > PLAYER.flareCost && p.flare === 0 && !p.dead;
+  return p.oil > PLAYER.flareCost && p.flare === 0 && !p.dead && !p.shut;
 }
 
 /** flare(p) → p (oil -= flareCost, flare = flareTime). Callers should gate on canFlare. */
@@ -133,7 +142,7 @@ export function isGuttering(p) {
 
 /** lightRadius(p) → number, in metres. 0 when the flame is out. */
 export function lightRadius(p) {
-  if (p.oil === 0) return 0;
-  const base = 2 + 16 * Math.pow(p.oil / 100, 0.7);
+  if (p.oil === 0 || p.shut) return 0;
+  const base = (2 + 16 * Math.pow(p.oil / 100, 0.7)) * (1 - 0.3 * (p.dark || 0));
   return base * (p.flare > 0 ? 2 : 1);
 }

@@ -17,7 +17,14 @@
 //    suppressed once the lantern has gone out.
 
 import { mulberry32 } from './rng.js';
+import { floorAt, steer } from './layout.js';
+import { gradeStop } from './grade.js';
+import { makeEvent, updateEvent, shootEvent, blocksClear } from './events.js';
+import { inView } from './threats.js';
+import { wardOf, preyWorld, releasePrey, strikeWard } from './escort.js';
 import { add, dist } from './vec.js';
+import { CHASE, makeRunners, updateRunner, runnerPos } from './chase.js';
+import { makeWeak, updateWeak, hitWeak } from './weak.js';
 import { makeRail, makeRider, sampleRail, updateRider, releaseRider } from './rail.js';
 import {
   PLAYER,
@@ -50,6 +57,14 @@ import {
   onStopClear,
 } from './score.js';
 
+/** Points for completing a chain of boss weak points. */
+const WEAK_PTS = 500;
+
+/** Points for shooting a falling piece out of the air. */
+const PIECE_PTS = 150;
+/** Oil for each step the combo multiplier climbs; buckshot shells for an S stop. */
+const COMBO_OIL = 2;
+const S_SHELLS = 4;
 /** Camera / eye height above the rail, in metres. */
 export const EYE_HEIGHT = 1.6;
 /** Lantern offset from the eye position (left hand, slightly low and forward). */
@@ -59,10 +74,17 @@ const LANTERN_OFFSET = [-0.35, -0.25, 0];
 const TIMEOUT_PENALTY = 15;
 /** Oil granted for lighting a brazier. */
 const BRAZIER_OIL = 5;
+/** What a find pays out, by its kind ('lore' is its own reward). */
+const FIND_OIL = 15;
+const FIND_SHELLS = 4;
+const FIND_PTS = 500;
 /** Points for lighting a brazier (no score.js helper exists for this one). */
 const BRAZIER_PTS = 100;
 /** Oil cost of shooting a Lamplighter (applied on top of the -2000 points). */
 const INNOCENT_OIL = 15;
+/** Seeing a lamplighter safely across (escort). */
+const ESCORT_OIL = 15;
+const ESCORT_PTS = 500;
 /** Slow-motion factor while a stop-clear flourish plays. */
 const SLOWMO_FACTOR = 0.3;
 /** Seconds of 'clearing' after a stop is cleared / times out. */
@@ -131,10 +153,18 @@ export function makeGame(level, seed = 1, oil = PLAYER.maxOil, opts = {}) {
     director: makeDirector(level.stops),
     enemies: [],
     projectiles: [],
+    pieces: [], // set pieces of the current stop (core/events.js)
     zones: [],
+    runners: [], // chasers beside the cart (core/chase.js)
+    chased: -1, // stop whose chase has started
+    weak: null, // the boss's weak points (core/weak.js)
     braziers: [],
     weather: makeWeather(rng),
     score: makeScore(),
+    grades: [],
+    stopStats: null,
+    finds: 0,
+    findsTotal: level.stops.reduce((n, st) => n + (st.finds?.length || 0), 0),
     nextId: 1,
     boss: null,
     hard: !!opts.hard,
@@ -184,7 +214,114 @@ function applyDamage(s, amount, id) {
   s.player = damage(s.player, s.hard ? amount * HARD.dmg : s.easy ? amount * EASY.dmg : amount);
   if (!(s.player.oil < before)) return false;
   s.score = onDamage(s.score);
+  if (s.stopStats) s.stopStats = { ...s.stopStats, damage: s.stopStats.damage + before - s.player.oil };
   return true;
+}
+
+/** The lamplighter got through. */
+function escortSaved(s, id, events) {
+  s.player = addOil(s.player, ESCORT_OIL);
+  s.score = { ...s.score, score: s.score.score + ESCORT_PTS };
+  events.push({ type: 'escortSaved', id });
+}
+
+/** Multiplier climbed: refill and say so. Fell back to 1: say it broke. */
+function comboEvents(from, s, events) {
+  const up = s.score.combo - from.score.combo;
+  if (up > 0) {
+    s.player = addOil(s.player, COMBO_OIL * up);
+    events.push({ type: 'comboStep', n: s.score.combo });
+  } else if (up < 0) events.push({ type: 'comboBroken' });
+}
+
+/** Grade the stop just ended; an S earns buckshot. */
+function gradeEnd(s, events, timedOut) {
+  const st = s.stopStats;
+  if (!st) return;
+  s.stopStats = null;
+  const grade = gradeStop({
+    time: s.boss ? st.clock * 0.75 : s.t - st.t0, clock: st.clock,
+    shots: s.score.shots - st.shots, hits: s.score.hits - st.hits, damage: st.damage, timedOut,
+  });
+  s.grades = (s.grades || []).concat(grade);
+  events.push({ type: 'stopGrade', grade, index: st.index });
+  if (grade === 'S') {
+    s.player = { ...s.player, buck: (s.player.buck || 0) + S_SHELLS };
+    events.push({ type: 'shells' });
+  }
+}
+
+/** Advance the set pieces: a falling one hurts unless you are down; a dropped load kills what is under it. */
+function updatePieces(s, dt, events) {
+  if (!s.pieces?.length) return;
+  const eye = playerPos(s);
+  s.pieces = s.pieces.map((p) => {
+    const res = updateEvent(p, dt, eye);
+    for (const ev of res.events) {
+      events.push(ev);
+      if (ev.type === 'setFail' && ev.dmg > 0 && isExposed(s.player) && applyDamage(s, ev.dmg, ev.id)) {
+        events.push({ type: 'playerHit', dmg: ev.dmg, by: ev.id });
+      } else if (ev.type === 'crush') crush(s, ev, events);
+      else if (ev.type === 'lit') s.zones = s.zones.concat({ id: ev.id, center: ev.center, radius: ev.radius, fire: true, until: ev.secs ? s.t + ev.secs : null });
+    }
+    return res.event;
+  });
+}
+
+function crush(s, ev, events) {
+  for (let e of s.enemies) {
+    if (!e.alive || e.type === 'lamplighter' || Math.hypot(e.pos[0] - ev.center[0], e.pos[2] - ev.center[2]) > ev.radius) continue;
+    for (let k = 0; k < 12 && e.alive; k++) { // a tough one only takes the blows
+      const res = hitEnemy(e, 'body', s.rng);
+      e = res.enemy;
+      for (const x of res.events) {
+        events.push(x);
+        if (x.type === 'killed') applyKill(s, x, e.type);
+      }
+    }
+    if (e.alive) s.enemies = s.enemies.map((x) => (x.id === e.id ? e : x));
+    else removeEnemy(s, e.id);
+  }
+}
+
+/** A chase starts late enough on the way to its stop to be over on arrival. */
+function startChase(s) {
+  const i = s.rider.stopIndex, stop = s.level.stops?.[i], def = stop?.chase;
+  if (!def || s.chased === i) return;
+  const count = def.count || 2;
+  const secs = (count - 1) * (def.gap ?? CHASE.gap) + CHASE.close + CHASE.windup + 0.5;
+  if ((stop.u - s.rider.u) * s.rail.length > secs * s.rail.speed) return;
+  s.chased = i;
+  s.runners = makeRunners(def, Array.from({ length: count }, () => `chase-${s.nextId++}`));
+}
+
+/** Runners keep pace with the cart; shooting one (it leaves s.enemies) ends it. */
+function updateChase(s, dt, events) {
+  if (!s.runners.length) return;
+  const frame = sampleRail(s.rail, s.rider.u);
+  const layout = s.level.layout || { floor: s.level.points };
+  const lit = litContext(s);
+  const kept = [];
+  for (const r of s.runners) {
+    const e = s.enemies.find((x) => x.id === r.id);
+    if (r.state !== 'wait' && !e) continue; // shot
+    const res = updateRunner(r, dt);
+    const n = res.runner;
+    for (const ev of res.events) {
+      events.push(ev);
+      if (ev.type === 'claw' && ev.dmg > 0 && applyDamage(s, ev.dmg, ev.id)) events.push({ type: 'playerHit', dmg: ev.dmg, by: ev.id, pos: e.pos }); // gone by dispatch time
+    }
+    if (n.state === 'gone') { events.push({ type: 'vanished', id: n.id }); s.enemies = s.enemies.filter((x) => x.id !== n.id); continue; }
+    kept.push(n);
+    if (n.state === 'wait') continue;
+    const pos = runnerPos(frame, n);
+    pos[1] = floorAt(layout, pos[0], pos[2]) ?? pos[1];
+    const base = e || { ...spawnEnemy(n.id, 'hollow', { pos, delay: 0 }), chaser: true };
+    if (!e) events.push({ type: 'spawn', id: n.id, enemyType: 'hollow' });
+    const next = { ...base, pos, t: s.t, state: n.state === 'windup' ? 'windup' : 'approach', windup: n.state === 'windup' ? n.t / CHASE.windup : 0, lit: isLit(pos, lit) };
+    s.enemies = e ? s.enemies.map((x) => (x.id === n.id ? next : x)) : s.enemies.concat([next]);
+  }
+  s.runners = kept;
 }
 
 /** Spawn one wave def as an enemy record. */
@@ -244,6 +381,7 @@ export function updateGame(g, dt, input) {
       const res = burnEnemy(e, pp);
       for (const ev of res.events) {
         events.push(ev);
+        if (ev.type === 'duelFoul' && applyDamage(s, ev.dmg, ev.id)) events.push({ type: 'playerHit', dmg: ev.dmg, by: ev.id });
         if (ev.type === 'killed') {
           applyKill(s, ev, e.type);
           removeEnemy(s, ev.id);
@@ -257,14 +395,30 @@ export function updateGame(g, dt, input) {
   }
 
   // 5. Player (duck easing, reload, oil burn, darkness clock).
-  s.player = updatePlayer(s.player, simDt, { duck });
+  const [from, to] = s.level.dark || [0, 0];
+  s.player = { ...s.player, dark: from + (to - from) * s.rider.u };
+  s.player = updatePlayer(s.player, simDt, { duck, shut: !!(input && input.shut) });
+  const hidden = s.player.shut && s.player.breath > 0; // they lose you until you must breathe
   if (s.hard && !s.player.dead) s.player = { ...s.player, oil: Math.max(0, s.player.oil - HARD.extraBurn * simDt) };
   if (s.easy && !s.player.dead && s.player.oil > 0) s.player = { ...s.player, oil: Math.min(100, s.player.oil + EASY.burnRefund * simDt) };
 
   // 6. Rider / phase machine.
   if (s.phase === 'riding') {
+    const before = s.rider.u * s.rail.length;
     s.rider = updateRider(s.rider, s.rail, simDt);
+    const now = s.rider.u * s.rail.length;
+    for (const d of s.level.beams || []) { // low timbers: duck, or take the knock
+      const warn = d - s.rail.speed * 1.4;
+      if (before < warn && now >= warn) events.push({ type: 'beamWarn' });
+      if (before < d && now >= d) {
+        if (s.player.duck >= 0.5) events.push({ type: 'beamDodged' });
+        else if (d !== s.level.beams[0] && applyDamage(s, 10, 'beam')) events.push({ type: 'beamHit' }, { type: 'playerHit', dmg: 10, by: 'beam' }); // the first one only shows itself
+      }
+    }
+    if (s.rider.state === 'moving') startChase(s);
     if (s.rider.state === 'stopped') {
+      for (const r of s.runners) { events.push({ type: 'dispel', id: r.id }); s.enemies = s.enemies.filter((x) => x.id !== r.id); }
+      s.runners = [];
       const index = s.rider.stopIndex;
       const stop = (s.level.stops && s.level.stops[index]) || null;
       s.director = startStop(s.director, index);
@@ -274,7 +428,10 @@ export function updateGame(g, dt, input) {
         radius: b.radius || 0,
       })) : [];
       s.phase = 'stop';
-      if (stop && stop.boss) s.boss = makeBoss(stop.boss.pos, s.rng); // claude: boss stop
+      s.pieces = (stop?.events || []).map(makeEvent);
+      s.stopStats = { index, t0: s.t, clock: (stop && stop.clock) || 60, shots: s.score.shots, hits: s.score.hits, damage: 0 };
+      for (const x of stop?.finds || []) s.projectiles = s.projectiles.concat([{ ...makeDrop(x.id, x.pos, 0, 'find'), find: x }]);
+      if (stop && stop.boss) { s.boss = makeBoss(stop.boss.pos, s.rng); s.weak = makeWeak(); } // claude: boss stop
       events.push({ type: 'stopStart', index, boss: !!(stop && stop.boss) });
     } else if (s.rider.state === 'done') {
       s.phase = 'complete';
@@ -289,14 +446,20 @@ export function updateGame(g, dt, input) {
     for (const def of res.spawnNow) {
       spawnFromDef(s, def);
       events.push({ type: 'spawn', id: def.id, enemyType: def.type });
+      if (def.escort) events.push({ type: 'escortStart', id: def.id });
     }
     const bossAlive = !!(s.boss && s.boss.alive);
-    if (!bossAlive && stopCleared(s.director)) {
+    updatePieces(s, simDt, events);
+    if (s.zones.some((z) => z.until && z.until <= s.t)) s.zones = s.zones.filter((z) => !z.until || z.until > s.t);
+    if (!bossAlive && stopCleared(s.director) && !(s.pieces || []).some(blocksClear)) {
       s.score = onStopClear(s.score, s.boss ? 0 : s.director.timeLeft, s.player.oil); // claude: boss clock is nominal
       s.phase = 'clearing';
       s.clearT = CLEAR_TIME;
       s.slowmo = CLEAR_SLOWMO;
       events.push({ type: 'stopClear', timeLeft: s.director.timeLeft });
+      const ward = wardOf(s.enemies); // still walking, but nothing left to stop him
+      if (ward) { escortSaved(s, ward.id, events); removeEnemy(s, ward.id); }
+      gradeEnd(s, events, false);
     } else if (!s.boss && stopTimedOut(s.director)) {
       s.player = { ...s.player, oil: Math.max(0, s.player.oil - TIMEOUT_PENALTY) };
       for (const e of s.enemies) {
@@ -304,9 +467,11 @@ export function updateGame(g, dt, input) {
         s.director = onEnemyRemoved(s.director, e.id);
       }
       s.enemies = [];
+      s.pieces = [];
       s.phase = 'clearing';
       s.clearT = CLEAR_TIME_TIMEOUT;
       events.push({ type: 'timeout' });
+      gradeEnd(s, events, true);
     }
   }
 
@@ -318,29 +483,45 @@ export function updateGame(g, dt, input) {
       s.phase = 'riding';
       s.zones = [];
       s.braziers = [];
+      s.pieces = [];
+      s.projectiles = s.projectiles.filter((p) => p.item !== 'find'); // left behind
       s.clearT = 0;
     }
   }
 
+  updateChase(s, simDt, events);
+
   // 9. Enemies.
   if (s.enemies.length > 0) {
     const pp = playerPos(s);
+    const layout = s.level.layout || { floor: s.level.points }; // the track is the floor (mine climbs)
     const world = {
+      floorAt: (x, z) => floorAt(layout, x, z),
+      steer: (pos, to, speed, dt) => steer(layout, pos, to, speed, dt),
       playerPos: pp,
+      inView: (p) => inView(input && input.view, pp, p),
       isLit: (p) => isLit(p, litContext(s)),
       guttering: isGuttering(s.player),
       exposed: isExposed(s.player),
       rng: s.rng,
     };
     const kept = [];
-    for (const e of s.enemies) {
-      if (!e.alive) {
+    let ward = wardOf(s.enemies), lost = null;
+    for (let e of s.enemies) {
+      if (!e.alive || e.chaser) { // chasers are moved by updateChase
         kept.push(e);
         continue;
       }
-      const res = updateEnemy(e, s.hard ? simDt * HARD.enemyTime : s.easy ? simDt * EASY.enemyTime : simDt, world);
-      for (const ev of res.events) {
+      const pace = (s.hard ? HARD.enemyTime : s.easy ? EASY.enemyTime : 1) * (hidden ? 0.25 : 1); // groping
+      e = releasePrey(e, ward);
+      const res = updateEnemy(e, simDt * pace, preyWorld(e, ward, world));
+      const struck = strikeWard(e, ward, res.events);
+      if (struck.lost) { lost = ward.id; ward = null; }
+      for (const ev of struck.events) {
+        if (hidden && (ev.type === 'claw' || ev.type === 'mothHit' || ev.type === 'spit')) continue; // swung at nothing
         events.push(ev);
+        if (ev.type === 'escortLost') applyDamage(s, ev.dmg, ev.id);
+        else if (ev.type === 'vanished' && e.def?.escort) escortSaved(s, e.id, events);
         if (ev.type === 'claw' || ev.type === 'mothHit') {
           if (applyDamage(s, ev.dmg || 0, ev.id)) {
             events.push({ type: 'playerHit', dmg: ev.dmg || 0, by: ev.id });
@@ -352,7 +533,7 @@ export function updateGame(g, dt, input) {
       if (res.enemy.alive) kept.push(res.enemy);
       else removeEnemy(s, res.enemy.id);
     }
-    s.enemies = kept;
+    s.enemies = lost ? kept.filter((x) => x.id !== lost) : kept;
   }
 
   // 9b. Boss (claude integration).
@@ -391,6 +572,11 @@ export function updateGame(g, dt, input) {
         s.projectiles = s.projectiles.filter((p) => p.kind !== 'spit');
       }
     }
+    if (s.weak && s.boss.alive && !s.boss.dying && s.boss.state !== 'rising') {
+      const w = updateWeak(s.weak, simDt, s.boss.hearts.filter((h) => h.hp > 0).map((h) => h.id));
+      s.weak = w.weak;
+      events.push(...w.events);
+    }
   }
 
   // 10. Projectiles.
@@ -418,6 +604,7 @@ export function updateGame(g, dt, input) {
     events.push({ type: 'playerDead' });
   }
 
+  comboEvents(g, s, events);
   return { game: s, events };
 }
 
@@ -432,7 +619,14 @@ export function updateGame(g, dt, input) {
  * Assumption: {kind:'heart'} is resolved by the boss module (src/core/boss.js)
  * before this call; a heart hit is passed through as a plain event here.
  */
-export function fire(g, hit) {
+// aim = {point, dir}: where the shot struck and which way it flew, copied onto hurt/killed for the recoil
+export function fire(g, hit, aim) {
+  const r = shot(g, hit, aim);
+  if (g) comboEvents(g, r.game, r.events);
+  return r;
+}
+
+function shot(g, hit, aim) {
   const events = [];
   if (!g) return { game: g, events };
 
@@ -445,6 +639,7 @@ export function fire(g, hit) {
   }
 
   s.player = shoot(s.player);
+  if (s.player.shut) s.player = { ...s.player, breath: 0 }; // a shot from the black gives you away
   s.score = onShot(s.score);
   events.push({ type: 'shot' });
 
@@ -468,8 +663,12 @@ export function fire(g, hit) {
     const res = hitEnemy(e, hit.zone, s.rng);
     s.enemies = s.enemies.map((x) => (x.id === e.id ? res.enemy : x)); // claude fix: keep the damaged enemy
     s.score = onHit(s.score);
-    for (const ev of res.events) {
+    for (let ev of res.events) {
+      if (aim && (ev.type === 'hurt' || ev.type === 'killed')) {
+        ev = { ...ev, zone: hit.zone === 'head' ? 'head' : 'body', point: [...aim.point], dir: [...aim.dir] };
+      }
       events.push(ev);
+      if (ev.type === 'duelFoul' && applyDamage(s, ev.dmg, ev.id)) events.push({ type: 'playerHit', dmg: ev.dmg, by: ev.id });
       if (ev.type === 'killed') {
         applyKill(s, ev, e.type);
         removeEnemy(s, ev.id);
@@ -491,6 +690,13 @@ export function fire(g, hit) {
         s.player = { ...s.player, buck: (s.player.buck || 0) + ev.amount };
         s.score = onPickup(s.score);
       }
+      if (ev.type === 'find') {
+        s.finds = (s.finds || 0) + 1;
+        s.score = onHit(onPickup(s.score));
+        if (ev.reward === 'oil') s.player = addOil(s.player, FIND_OIL);
+        else if (ev.reward === 'ammo') { s.player = { ...s.player, buck: (s.player.buck || 0) + FIND_SHELLS }; events.push({ type: 'shells' }); }
+        else if (ev.reward === 'score') s.score = { ...s.score, score: s.score.score + FIND_PTS };
+      }
       if (ev.type === 'oil') {
         s.player = addOil(s.player, ev.amount);
         s.score = onPickup(s.score);
@@ -509,10 +715,36 @@ export function fire(g, hit) {
     const r = hitHeart(s.boss, hit.id, lit);
     s.boss = r.boss;
     s.score = onHit(s.score);
+    // an open weak point takes double; the whole chain in order staggers her
+    if (lit && s.weak) {
+      const w = hitWeak(s.weak, hit.id);
+      if (w.hit) {
+        s.weak = w.weak;
+        const again = hitHeart(s.boss, hit.id, lit);
+        s.boss = again.boss;
+        r.events.push(...again.events, ...w.events);
+        if (w.events.some((x) => x.type === 'weakDone') && !s.boss.dying) {
+          s.boss = { ...s.boss, state: 'recover', t: 0, windup: 0, attack: null };
+          s.score = { ...s.score, score: s.score.score + WEAK_PTS };
+          r.events.push({ type: 'bossStagger' });
+        }
+      }
+    }
     for (const ev of r.events) {
       events.push(ev);
       if (ev.type === 'heartBroken') { s.score = onKill(s.score, s.t, 'boss'); s.hitstop = 0.15; }
     }
+    return { game: s, events };
+  }
+
+  if (hit.kind === 'piece') {
+    const p = (s.pieces || []).find((x) => x.id === hit.id);
+    const res = p ? shootEvent(p) : { events: [] };
+    if (!res.events.length) { s.score = onMiss(s.score); events.push({ type: 'miss' }); return { game: s, events }; }
+    s.pieces = s.pieces.map((x) => (x.id === hit.id ? res.event : x));
+    s.score = onHit(s.score);
+    s.score = { ...s.score, score: s.score.score + PIECE_PTS };
+    events.push(...res.events);
     return { game: s, events };
   }
 
@@ -550,15 +782,16 @@ export function fire(g, hit) {
 
 // claude: buckshot. One trigger pull, several pellet hits (from main.js's spread raycasts).
 // Each enemy struck takes 2 hits; uses buck (no reload), never the revolver's rounds.
-export function fireSpread(g, hits) {
+export function fireSpread(g, hits, aims = []) {
   const p = g.player;
-  if (!(p.buck > 0)) return fire(g, hits.find(Boolean) || null);
+  const first = hits.findIndex(Boolean);
+  if (!(p.buck > 0)) return fire(g, hits[first] || null, aims[first]);
   if (p.dead || p.duck > 0 || p.cooldown > 0) return { game: g, events: [] };
   let s = { ...g, player: { ...p, buck: p.buck - 1, cooldown: 0.35 } };
   const events = [{ type: 'shot', buck: true }];
   const seen = new Set();
   let struck = 0;
-  for (const h of hits) {
+  for (const [n, h] of hits.entries()) {
     if (!h) continue;
     const key = h.kind + ':' + h.id;
     if (seen.has(key)) continue;
@@ -567,12 +800,12 @@ export function fireSpread(g, hits) {
     for (let k = 0; k < times; k++) {
       if (h.kind === 'enemy' && !s.enemies.some((e) => e.id === h.id && e.alive)) break;
       const keep = s.player;
-      const r = fire({ ...s, player: { ...keep, ammo: 6, cooldown: 0, duck: 0 } }, h);
+      const r = fire({ ...s, player: { ...keep, ammo: 6, cooldown: 0, duck: 0 } }, h, aims[n]);
       s = { ...r.game, player: { ...keep, oil: r.game.player.oil, buck: keep.buck } };
       for (const ev of r.events) if (ev.type !== 'shot' && ev.type !== 'miss') events.push(ev);
       struck++;
     }
   }
-  if (!struck) { s.score = onMiss(s.score); events.push({ type: 'miss' }); }
+  if (!struck) { s.score = onMiss(s.score); events.push({ type: 'miss' }); comboEvents(g, s, events); }
   return { game: s, events };
 }

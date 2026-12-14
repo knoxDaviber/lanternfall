@@ -15,10 +15,12 @@
 //  * every actor owns cloned materials (body, eye, mouth, cloth) so states never bleed.
 import * as THREE from 'three';
 import { applyRim } from './rim.js';
+import { JOLT, HITSTOP, joltCurve } from './jolt.js';
 import { applyBodyTex } from './bodytex.js';
 import { playerPos } from '../core/game.js';
 import { buildShade, animateShade } from './shade.js';
 import { buildLurker as buildCrawler, animateLurker } from './lurker.js';
+import { preloadHollow, hollowReady, buildSkinnedHollow, animateSkinned, hurtSkinned, joltSkinned, killSkinned, deathSkinned } from './hollow.js';
 
 // ---- palette (assets/STYLE.md) ----
 const C = {
@@ -131,6 +133,8 @@ let SKIN = { // claude: let, so preloadParts() can swap in the Blender-built sku
 // Blender-built parts (assets/src/hollow_*.py) replace the primitive skull and ribcage when they load.
 // Call once before any actor is built; on failure the primitives stay.
 export async function preloadParts() {
+  // the skinned Hollow (assets/models/hollow.glb); on failure the primitive kit below stays in use
+  try { await preloadHollow(); } catch (e) { console.warn('skinned hollow not loaded', e); }
   const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
   const loader = new GLTFLoader();
   const geo = async (name) => {
@@ -784,7 +788,8 @@ function buildLamplighter(id) {
   };
 }
 
-const BUILDERS = { hollow: buildHollow, lurker: buildLurker, wailer: buildWailer, moth: buildMoth, lamplighter: buildLamplighter, foreman: buildForeman,
+const skinned = (id) => hollowReady() ? buildSkinnedHollow({ eyePair, eyeMat, rand: mulberry32(hashId(id)) }, id) : buildHollow(id);
+const BUILDERS = { hollow: skinned, grabber: skinned, duelist: skinned, lurker: buildLurker, wailer: buildWailer, moth: buildMoth, lamplighter: buildLamplighter, foreman: buildForeman,
   shade: (id) => buildShade({ THREE, part, eyePair, eyeMat }, id),
   // claude: the spider-like crawler (lurker.js) replaces the biped-kit lurker
   lurker: (id) => buildCrawler({ THREE, part, eyePair, eyeMat, bodyMat, skull: SKIN.head, limb: crawlerLimb() }, id) };
@@ -809,7 +814,7 @@ export function createActors(scene) {
     const b = (BUILDERS[enemy.type] || buildHollow)(enemy.id);
     b.id = enemy.id; b.type = enemy.type;
     b.lit = enemy.lit ? 1 : 0;
-    b.hurtT = 0; b.knock = new THREE.Vector3();
+    b.hurtT = 0; b.jolt = null; b.tipped = false;
     b.dying = false; b.dieT = 0; b.fading = false; b.fadeT = 0;
     b.prev = new THREE.Vector3(enemy.pos[0], enemy.pos[1], enemy.pos[2]);
     b.speed = 0; b.animT = 0; b.twitch = 0; b.twitchHold = 0; b.twitchTo = 0; // claude: twitchTo was undefined -> NaN head
@@ -864,7 +869,8 @@ export function createActors(scene) {
     const mul = (1.0 + (2.4 - 1.0) * lit01) * (1 + wind * 0.8); // claude: dimmer so bloom stays on the eyes   // windup -> x8 at lit
     for (const m of a.eyeMats) m.color.copy(EYE).multiplyScalar(mul);
     const sc = (0.85 + 0.15 * lit01) * (1 + 0.6 * wind);        // windup -> ~1.6
-    for (const e of a.eyes) e.scale.setScalar(sc);
+    const far = enemy.type === 'wailer' ? Math.min(2.5, Math.max(1, a.group.position.distanceTo(_pp) / 12)) : 1; // ranged threats read at 30 m
+    for (const e of a.eyes) e.scale.setScalar(sc * far);
   }
   const _unlit = new THREE.Color(C.unlit);
 
@@ -961,6 +967,7 @@ export function createActors(scene) {
     const st = enemy.state, w = enemy.windup || 0;
     a.animT += dt * (a.speed > 2 ? 1.6 : 1);
     const A = a.anim;
+    if (A.kind === 'skinned') { animateSkinned(a, enemy, dt); return; }
     if (a.type === 'shade') { animateShade(a, enemy, dt); return; }
     if (a.type === 'lurker') { animateLurker(a, enemy, dt); return; }
     if (A.kind === 'biped' || a.type === 'hollow' || a.type === 'lurker' || a.type === 'wailer') {
@@ -1063,6 +1070,7 @@ export function createActors(scene) {
 
   // --- death crumble ---
   function updateDeath(a, dt) {
+    if (a.anim && a.anim.kind === 'skinned') { if (deathSkinned(a, dt, _ichor, EYE)) removeActor(a); return; }
     a.dieT += dt;
     const p = Math.min(1, a.dieT / 0.9);
     // eyes out first: scaled to 0 within 0.15 s
@@ -1103,14 +1111,25 @@ export function createActors(scene) {
       a.speed = _v.distanceTo(a.prev) / Math.max(dt, 1e-4);
       a.prev.copy(_v);
       if (a.hurtT > 0) a.hurtT = Math.max(0, a.hurtT - dt / 0.08);   // 0.08 s flash
-      // knockback decay
-      a.knock.multiplyScalar(Math.max(0, 1 - dt * 8));
+      // recoil: a short stagger step along the shot, gone again in JOLT seconds
+      let shove = 0;
+      if (a.jolt) {
+        a.jolt.t += dt;
+        shove = joltCurve(a.jolt.t);
+        if (a.jolt.t >= JOLT) a.jolt = null;
+      }
       updateLit(a, enemy, dt);
       if (a.dying) { updateDeath(a, dt); continue; }
-      animate(a, enemy, dt);
+      // hit-stop: the struck one alone holds still for a moment
+      animate(a, enemy, a.jolt && a.jolt.t < HITSTOP ? 0 : dt);
       // position + yaw (x/z only)
-      a.group.position.set(enemy.pos[0] + a.knock.x, enemy.pos[1] + a.knock.y, enemy.pos[2] + a.knock.z);
-      a.group.rotation.y = Math.atan2(_pp.x - enemy.pos[0], _pp.z - enemy.pos[2]);
+      const j = a.jolt;
+      a.group.position.set(enemy.pos[0] + (j ? j.x * 0.22 * shove : 0), enemy.pos[1] - (j ? 0.05 * shove : 0), enemy.pos[2] + (j ? j.z * 0.22 * shove : 0));
+      a.group.rotation.order = 'YXZ'; // so x tips it in its own frame
+      const ward = enemy.def?.prey && game.enemies.find((x) => x.def?.escort); // hunting him: face him
+      a.group.rotation.y = Math.atan2((ward ? ward.pos[0] : _pp.x) - enemy.pos[0], (ward ? ward.pos[2] : _pp.z) - enemy.pos[2]);
+      if (a.anim && a.anim.kind === 'skinned') joltSkinned(a, shove);
+      else if (j || a.tipped) { a.group.rotation.x = -(j && j.zone === 'head' ? 0.22 : 0.12) * shove; a.tipped = !!j; }
     }
     // actors whose enemy vanished (no killed event) -> fade
     for (const [, a] of actors) {
@@ -1125,21 +1144,31 @@ export function createActors(scene) {
     }
   }
 
+  // which way the blow goes (x/z unit), and which side of the body it landed on
+  function makeJolt(ev, at, pp) {
+    let x = ev.dir ? ev.dir[0] : at.x - pp[0], z = ev.dir ? ev.dir[2] : at.z - pp[2];
+    const len = Math.hypot(x, z);
+    if (!Number.isFinite(len) || len < 1e-6) return null;
+    x /= len; z /= len;
+    const off = ev.point ? (ev.point[0] - at.x) * z - (ev.point[2] - at.z) * x : 0;
+    return { t: 0, x, z, zone: ev.zone, side: off < 0 ? -1 : 1 };
+  }
+
   function onEvent(ev, game) {
     if (!ev) return;
     if (ev.type === 'hurt') {
       const a = actors.get(ev.id);
       if (a && !a.dying) {
         a.hurtT = 1;
-        // knock back 0.15 m away from player
-        const pp = playerPos(game);
-        _v.set(a.group.position.x - pp.x, 0, a.group.position.z - pp.z).normalize().multiplyScalar(0.15);
-        a.knock.copy(_v);
+        a.jolt = makeJolt(ev, a.group.position, playerPos(game));
+        if (a.anim && a.anim.kind === 'skinned') hurtSkinned(a, ev.zone);
       }
     } else if (ev.type === 'killed') {
       const a = actors.get(ev.id);
       if (a) {
         a.dying = true; a.dieT = 0; a.fading = false;
+        if (a.anim && a.anim.kind === 'skinned') killSkinned(a, ev.headshot);
+        if (ev.headshot) a.headless = true;
         dying.add(ev.id);
       }
     }

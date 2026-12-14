@@ -1,0 +1,114 @@
+// Pure state machines for shootable set pieces. Inputs are never mutated.
+
+const EPS = 1e-9;
+const BURN_SECS = 12;
+
+const copy = (p) => [p[0], p[1], p[2]];
+
+export function makeEvent(def) {
+  return {
+    ...def,
+    state: 'wait',
+    t: 0,
+    pos: copy(def.pos),
+    from: copy(def.pos),
+    delay: def.delay ?? 0,
+    tell: def.tell ?? 1,
+    window: def.window ?? 2,
+    dmg: def.dmg ?? 0,
+    radius: def.radius ?? 3,
+    floor: def.floor ?? 0,
+    safe: def.safe ?? false,
+  };
+}
+
+export function updateEvent(event, dt, eye) {
+  const events = [];
+  const t = event.t + dt;
+
+  if (event.state === 'wait') {
+    if (t >= event.delay - EPS) {
+      events.push({ type: 'cue', kind: event.kind, id: event.id });
+      return { event: { ...event, state: 'tell', t: 0 }, events };
+    }
+    return { event: { ...event, t }, events };
+  }
+
+  if (event.state === 'tell') {
+    if (t >= event.tell - EPS) {
+      events.push({ type: 'cueLive', kind: event.kind, id: event.id });
+      return { event: { ...event, state: 'live', t: 0 }, events };
+    }
+    return { event: { ...event, t }, events };
+  }
+
+  if (event.state === 'live') {
+    if (event.kind === 'falling') {
+      const w = event.window;
+      if (t >= w - EPS) {
+        events.push({ type: 'setFail', kind: event.kind, id: event.id, dmg: event.safe ? 0 : event.dmg });
+        return { event: { ...event, state: 'done', t: 0 }, events };
+      }
+      const r = Math.min(1, t / w);
+      const s = r * r;
+      const [fx, fy, fz] = event.from;
+      const pos = [
+        fx + (eye[0] - fx) * s,
+        fy + (eye[1] - fy) * s,
+        fz + (eye[2] - fz) * s,
+      ];
+      return { event: { ...event, t, pos }, events };
+    }
+    return { event: { ...event, t }, events }; // rope, lamp and barrel: wait to be shot
+  }
+
+  if (event.state === 'drop') {
+    const dur = 0.4;
+    const floor = event.floor;
+    if (t >= dur - EPS) {
+      // a lamp only gives light (for the rest of the stop); a load kills
+      if (event.kind === 'lamp') events.push({ type: 'lit', id: event.id, center: [event.from[0], floor + 1, event.from[2]], radius: event.radius });
+      else events.push({ type: 'crush', id: event.id, center: [event.from[0], floor, event.from[2]], radius: event.radius });
+      return { event: { ...event, state: 'done', t: 0 }, events };
+    }
+    const k = Math.min(1, t / dur);
+    const pos = [event.from[0], event.from[1] + (floor - event.from[1]) * k, event.from[2]];
+    return { event: { ...event, t, pos }, events };
+  }
+
+  if (event.state === 'burst') {
+    events.push({ type: 'crush', id: event.id, center: [event.from[0], event.floor, event.from[2]], radius: event.radius });
+    // the burning oil lights the ground for a while (Shades can be hurt there)
+    events.push({ type: 'lit', id: event.id, center: [event.from[0], event.floor + 1, event.from[2]], radius: event.radius, secs: BURN_SECS });
+    return { event: { ...event, state: 'done', t: 0 }, events };
+  }
+
+  return { event: { ...event, t }, events }; // done: nothing
+}
+
+export function shootEvent(event) {
+  const inPlay = event.state === 'tell' || event.state === 'live';
+  if (inPlay && event.kind === 'falling') {
+    return {
+      event: { ...event, state: 'done', t: 0 },
+      events: [{ type: 'setSuccess', kind: event.kind, id: event.id }],
+    };
+  }
+  if (inPlay && (event.kind === 'rope' || event.kind === 'lamp')) {
+    return {
+      event: { ...event, state: 'drop', t: 0 },
+      events: [{ type: 'ropeCut', kind: event.kind, id: event.id }],
+    };
+  }
+  if (inPlay && event.kind === 'barrel') {
+    return {
+      event: { ...event, state: 'burst', t: 0 },
+      events: [{ type: 'barrelBurst', id: event.id, pos: copy(event.pos) }],
+    };
+  }
+  return { event, events: [] };
+}
+
+export function blocksClear(event) {
+  return event.kind === 'falling' && event.state !== 'done';
+}

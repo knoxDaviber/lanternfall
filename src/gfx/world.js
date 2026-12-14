@@ -1,10 +1,10 @@
-// src/gfx/world.js — static environment, braziers, watchers.
+// src/gfx/world.js — static environment, braziers.
 // ASSUMPTIONS (not stated in docs/gfx.md):
 //  - level.points is an array of {x,y,z} (or [x,y,z]); level.id is a string seed.
 //  - level.stops[i].braziers is [{ id, center:[x,y,z], radius }].
-//  - core exports playerPos(game) -> [x,y,z] and lightRadius(player) -> number.
 //  - core/light.js exports lightningActive(game) -> boolean (art-review item 3).
 import * as THREE from 'three';
+import { outlineHull } from './rim.js';
 import { applyGrime } from './grime.js';
 import { mergeGeometries as mergeRaw } from 'three/addons/utils/BufferGeometryUtils.js';
 // Normalise before merging: primitives differ in index/uv attributes (claude fix).
@@ -13,13 +13,11 @@ const mergeGeometries = (gs) => mergeRaw(gs.map((g) => {
   for (const a of ['uv', 'uv1', 'uv2']) if (n.hasAttribute(a)) n.deleteAttribute(a);
   return n;
 }));
-import { lightRadius } from '../core/player.js';
-import { playerPos } from '../core/game.js';
 import { lightningActive } from '../core/light.js';
 
 const C = {
   stone: 0x2a2f36, timber: 0x3b2a1e, iron: 0x5a3a26, flame: 0xffb347,
-  lightWarm: 0xff8a2a, amber: 0xffae3b, eye: 0xff2a1a, void: 0x05070a,
+  lightWarm: 0xff8a2a, amber: 0xffae3b, void: 0x05070a,
   moon: 0x9fb4d8,
 };
 const UP = new THREE.Vector3(0, 1, 0);
@@ -83,13 +81,16 @@ export function buildWorld(scene, level, set, opts = {}) {
     candle: mat({ color: 0x2a1a08, roughness: 0.8, emissive: C.flame, emissiveIntensity: 0.9 }),
     flame: mat({ color: 0x3a1c00, roughness: 0.6, emissive: C.flame, emissiveIntensity: 2.2 }),
     deadLamp: mat({ color: 0x3a3a3c, roughness: 0.5, metalness: 0.6 }),
-    eye: mat({ color: 0x1a0000, roughness: 0.5, emissive: C.eye, emissiveIntensity: 3 }),
   };
 
   // claude: world-space surface detail (no UVs needed on merged geometry)
   applyGrime(M.stone, { kind: set === 'town' ? 'stone' : 'rock', scale: 1 });
   applyGrime(M.timber, { kind: 'timber' });
   applyGrime(M.dark, { kind: 'slate' });
+  // the trackbed is the closest surface to the camera: it needs grain as much as the walls do
+  applyGrime(M.ballast, { kind: 'rock' });
+  applyGrime(M.sleeper, { kind: 'timber' });
+  applyGrime(M.plank, { kind: 'timber' });
 
   // ---- rail frame helpers -------------------------------------------------
   const segs = [];
@@ -99,7 +100,8 @@ export function buildWorld(scene, level, set, opts = {}) {
     segs.push({ a, b, dir, len, perp: V(0, 0, 0).crossVectors(dir, UP).normalize(), mid: V(0, 0, 0).addVectors(a, b).multiplyScalar(0.5) });
   }
   const totalLen = segs.reduce((s, g) => s + g.len, 0);
-  const quatTo = (dir) => new THREE.Quaternion().setFromUnitVectors(FWD, dir);
+  // yaw then pitch, never roll (setFromUnitVectors rolls anything heading near -Z on a slope)
+  const quatTo = (dir) => new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)), Math.atan2(dir.x, dir.z), 0, 'YXZ'));
   function place(geo, pos, dir, scale) {
     const m = new THREE.Matrix4().compose(pos, quatTo(dir), scale || V(1, 1, 1));
     geo.applyMatrix4(m); return geo;
@@ -218,32 +220,23 @@ export function buildWorld(scene, level, set, opts = {}) {
       bowlMesh.userData.brazier = b.id;
       occluders.push(bowlMesh);
       group.add(bowlMesh);
-      braziers.set(b.id, { id: b.id, pos: c, radius: rad, lit: false, flame: null, light: null, phase: rnd() * 10 });
+      // the bowl is built in world space, so grow the rim about its own centre
+      const hull = outlineHull(bowl.clone().translate(-c.x, -c.y - 1.05, -c.z), group, 1.14);
+      hull.position.set(c.x, c.y + 1.05, c.z);
+      braziers.set(b.id, { id: b.id, hull, pos: c, radius: rad, lit: false, flame: null, light: null, phase: rnd() * 10 });
     }
   }
 
-  // ---- watchers ----------------------------------------------------------
-  const watchers = [];
-  {
-    const eyeGeo = new THREE.SphereGeometry(0.015, 5, 4);
-    for (let i = 0; i < 12; i++) {
-      const f = frameAt(4 + rnd() * Math.max(1, totalLen - 8));
-      const side = rnd() < 0.5 ? -1 : 1;
-      const dist = 14 + rnd() * 16;
-      const pos = f.pos.clone().addScaledVector(f.perp, side * dist);
-      pos.y = f.pos.y + 1.4 + rnd() * 0.8;
-      const face = V(0, 0, 0).subVectors(f.pos, pos).setY(0).normalize();
-      const right = V(0, 0, 0).crossVectors(face, UP).normalize();
-      const pair = new THREE.Group();
-      for (const s of [-0.03, 0.03]) {
-        const e = new THREE.Mesh(eyeGeo, M.eye);
-        e.position.copy(right).multiplyScalar(s);
-        pair.add(e);
-      }
-      pair.position.copy(pos);
-      pair.lookAt(pos.clone().add(face));
-      group.add(pair);
-      watchers.push({ mesh: pair, pos, next: 2 + rnd() * 8, hidden: false, t: 0 });
+  for (let i = 0; i < 60; i++) rnd(); // the removed watchers' draws: keeps every house and prop where it was
+
+  // low timbers to duck under (core decides where: level.beams, metres along the rail)
+  for (const d of level.beams || []) {
+    const f = frameAt(d);
+    const at = (off, y) => V(0, 0, 0).copy(f.pos).addScaledVector(f.perp, off).setY(f.pos.y + y);
+    add(M.timber, place(box(4.4, 0.34, 0.3), at(0, 1.66), f.dir), false);
+    for (const s of [-1, 1]) {
+      add(M.timber, place(box(0.22, 1.8, 0.24), at(s * 1.9, 0.9), f.dir), false);
+      add(M.candle, place(box(0.09, 0.14, 0.09), at(s * 1.2, 1.4), f.dir), false); // two stubs, so it reads in the dark
     }
   }
 
@@ -371,7 +364,7 @@ export function buildWorld(scene, level, set, opts = {}) {
       const w = shed ? 3 + rnd() : (narrow ? 3.2 + rnd() * 0.8 : 4 + rnd() * 2);
       const h = shed ? 2.6 + rnd() * 0.8 : (narrow ? 9 + rnd() * 2 : 5 + rnd() * 3);
       const dp = shed ? 3 + rnd() * 1.5 : 4.5 + rnd() * 2;
-      const off = side * (5 + rnd() * 4); // 5-9 m from the rail
+      const off = side * ((shed ? 7 : 7.7) + rnd() * 2.5); // fronts stay outside the 4.4 m corridor (levelgen HALF_WIDTH)
       const base = lateral(d, off, 0);
       const faceDir = V(0, 0, 0).subVectors(f.pos, base); faceDir.y = 0; faceDir.normalize();
       const yaw = quatTo(faceDir);
@@ -766,6 +759,40 @@ export function buildWorld(scene, level, set, opts = {}) {
     }
   }
 
+  // ---- crate stacks and side doorways (core decides where: level.layout) --
+  const parts = new Map(); // one mesh per material, so a street of doors costs a few draw calls
+  const boxAt = (frame, m, w, h, d, x, y, z, ry = 0) => {
+    const g = new THREE.BoxGeometry(w, h, d).rotateY(ry).translate(x, y, z);
+    if (frame) g.applyMatrix4(frame);
+    if (!parts.has(m)) parts.set(m, []);
+    parts.get(m).push(g);
+  };
+  for (const b of level.layout?.blockers || []) { // shortcut: plain boxes, a Blender crate model when M9 gets to props
+    const x = (b.x0 + b.x1) / 2, z = (b.z0 + b.z1) / 2, turn = Math.sin(x * 7 + z * 3) * 0.12;
+    boxAt(null, M.timber, 1.05, 0.68, 1.05, x, b.y + 0.34, z, turn);
+    for (const y of [0.1, 0.58]) boxAt(null, M.iron, 1.09, 0.07, 1.09, x, b.y + y, z, turn);
+    boxAt(null, M.timber, 0.66, 0.42, 0.66, x + 0.12, b.y + 0.89, z - 0.1, turn + 0.5);
+  }
+  const doors = level.layout?.doors || [];
+  const voidMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  mats.push(voidMat);
+  for (const d of doors) {
+    const door = new THREE.Matrix4().makeRotationY(Math.atan2(d.face[0], d.face[1])) // local +z looks at the rail
+      .setPosition(d.pos[0], d.pos[1], d.pos[2]);
+    boxAt(door, voidMat, 1.5, 2.55, 0.05, 0, 1.27, 0);
+    for (const x of [-0.82, 0.82]) boxAt(door, M.timber, 0.18, 2.7, 0.26, x, 1.35, 0.06);
+    boxAt(door, M.timber, 2.0, 0.22, 0.3, 0, 2.68, 0.06);
+    if (set !== 'town') continue; // the mine's tunnel wall is already there
+    // shortcut: a free-standing stone doorway in front of the houses; a door in a real facade needs M9's Blender houses
+    for (const x of [-1.3, 1.3]) boxAt(door, M.stone, 0.8, 3.2, 0.22, x, 1.6, -0.04);
+    boxAt(door, M.stone, 3.4, 0.5, 0.22, 0, 3.05, -0.05);
+  }
+  for (const [m, geos] of parts) {
+    const mesh = new THREE.Mesh(mergeGeometries(geos), m);
+    mesh.frustumCulled = false;
+    group.add(mesh); occluders.push(mesh);
+  }
+
   // ---- merge statics -----------------------------------------------------
   for (const [material, geos] of statics) {
     if (!geos.length) continue;
@@ -787,6 +814,7 @@ export function buildWorld(scene, level, set, opts = {}) {
     const b = braziers.get(id);
     if (!b || b.lit) return;
     b.lit = true;
+    if (b.hull) b.hull.visible = false; // nothing left to shoot for
     const fl = new THREE.Mesh(flameGeo, M.flame);
     fl.position.copy(b.pos).setY(b.pos.y + 1.25);
     group.add(fl); b.flame = fl;
@@ -795,7 +823,7 @@ export function buildWorld(scene, level, set, opts = {}) {
     group.add(l); b.light = l;
   }
 
-  function update(dt, game) {
+  function update(dt, game, calmFlash) {
     t += dt;
     // brazier flicker
     for (const b of braziers.values()) {
@@ -815,24 +843,11 @@ export function buildWorld(scene, level, set, opts = {}) {
     // art review item 3: lightning double flicker, town only
     if (moon) {
       let target = 0.5; // art review item 4: base moonlight, was 0.35
-      if (game && game.weather && lightningActive(game.weather)) {
+      if (!calmFlash && game && game.weather && lightningActive(game.weather)) {
         const flash = game.weather.flash; // counts down from 0.25
         target = (flash > 0.19 || flash <= 0.14) ? 2.5 : 0; // claude: 6 washed the town out to white boxes
       }
       moon.intensity = target;
-    }
-    // watchers
-    if (game && game.player) {
-      const pp = playerPos(game);
-      const lr = lightRadius(game.player) + 2;
-      const pxp = pp[0] != null ? pp[0] : pp.x, pyp = pp[1] != null ? pp[1] : pp.y, pzp = pp[2] != null ? pp[2] : pp.z;
-      for (const w of watchers) {
-        const dx = w.pos.x - pxp, dy = w.pos.y - pyp, dz = w.pos.z - pzp;
-        const near = dx * dx + dy * dy + dz * dz < lr * lr;
-        w.t -= dt;
-        if (w.t <= 0) { w.hidden = !w.hidden; w.t = w.hidden ? 0.15 + rnd() * 0.5 : 1.5 + rnd() * 7; }
-        w.mesh.visible = !w.hidden && !near;
-      }
     }
   }
 
@@ -843,7 +858,6 @@ export function buildWorld(scene, level, set, opts = {}) {
     flameGeo.dispose();
     occluders.length = 0;
     braziers.clear();
-    watchers.length = 0;
     dynamic.water.length = 0;
   }
 

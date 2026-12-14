@@ -964,6 +964,13 @@ export function createBossView(scene) {
         h.core.scale.setScalar(1 + 0.10 * pulse);
         h.light.intensity = 4 * (1 + flare * 0.5);
         h.ring.scale.setScalar(1 + (h.pulse > 0 ? h.pulse * 1.2 : 0));
+        if (game.weak?.open === src.id) { // weak point: swells and burns white-hot (core/weak.js)
+          const beat = 0.5 + 0.5 * Math.sin(v.t * 22);
+          h.mat.emissiveIntensity = 8 + 3 * beat;
+          h.core.scale.setScalar(1.35 + 0.15 * beat);
+          h.ring.scale.setScalar(1.7);
+          h.light.intensity = 10;
+        }
         // crusted rim ring sits at the cavity mouth, facing the player
         h.ring.position.set(fwd[0] * 0.18, 0, fwd[2] * 0.18);
         h.ring.lookAt(

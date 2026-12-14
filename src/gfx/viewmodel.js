@@ -1,5 +1,6 @@
 // src/gfx/viewmodel.js — the player's hands: brass oil lantern (left) and revolver (right).
 // Camera space: -z forward, +x right, +y up. Everything here is a child of the camera.
+import { applyBodyTex } from './bodytex.js';
 import * as THREE from 'three';
 import { lightRadius, isGuttering } from '../core/player.js';
 import { createCasings } from './casings.js';
@@ -76,7 +77,7 @@ export function createViewmodel(camera) {
   const matIron = keep(std(COL.iron, { metalness: 0.6, roughness: 0.7 }));
   const matRust = keep(std(COL.rust, { metalness: 0.6, roughness: 0.8 }));
   const matBrass = keep(std(COL.brass, { metalness: 0.7, roughness: 0.45 }));
-  const matGlove = keep(std(COL.glove, { roughness: 1.0 }));
+  const matGlove = keep(applyBodyTex(std(COL.glove, { roughness: 1.0 }), 'cloth')); // object space: it cannot swim as you aim
   const matSteel = keep(std(COL.steel, { metalness: 0.8, roughness: 0.55 }));
   const matWood = keep(std(COL.wood, { roughness: 0.95 }));
   const matGlass = keep(new THREE.MeshStandardMaterial({
@@ -286,6 +287,8 @@ export function createViewmodel(camera) {
   let t = 0;
   let recoil = 0;         // 1 -> 0 over RECOIL_TIME
   let flashT = 0;
+  let calmFlash = false, calmMotion = false;
+  const setCalm = (f, m) => { calmFlash = !!f; calmMotion = !!m; };
   let flashLightT = 0;
   let flareT = 0;
   let jolt = 0;           // playerHit
@@ -300,6 +303,14 @@ export function createViewmodel(camera) {
     lantern: lantern.position.clone(),
     gun: gun.position.clone()
   };
+  // lantern hand (0 left, 1 right) mirrors both hands; the lantern swings aside when you aim into its corner
+  let side = 1, swing = 0;
+  const lampScale = lantern.scale.x, gunScale = gun.scale.x;
+  function setHand(right) {
+    side = right ? -1 : 1;
+    lantern.scale.x = lampScale * side; gun.scale.x = gunScale * side;
+    base.lantern.x = -Math.abs(base.lantern.x) * side; base.gun.x = Math.abs(base.gun.x) * side;
+  }
   // camera angular lag: the gun trails the camera sway a touch
   const prevQ = new THREE.Quaternion();
   const curQ = new THREE.Quaternion();
@@ -327,8 +338,8 @@ export function createViewmodel(camera) {
         flash.visible = true;
         flashLight.visible = true;
         flash.rotation.z = Math.random() * Math.PI;
-        const s = 0.8 + Math.random() * 0.5;
-        flash.scale.set(s, s, s);
+        const s = (0.8 + Math.random() * 0.5) * (ev.buck ? 1.7 : 1);
+        flash.scale.setScalar(s * (calmFlash ? 0.45 : 1));
         break;
       case 'dryFire':
         drySnap = 1;
@@ -397,7 +408,7 @@ export function createViewmodel(camera) {
     const flick = Math.max(0, flickerNoise(t)) * dip;
     const height = (0.04 + 0.05 * (oil / 100)) * (0.85 + 0.15 * flick);
     const alive = oil > 0;
-    flame.visible = alive;
+    flame.visible = alive && !player?.shut;
     if (alive) {
       flameTip.scale.set(0.8 + 0.35 * flick, Math.max(0.001, height), 0.8 + 0.35 * flick);
       flameTip.position.y = height * 0.5;
@@ -413,9 +424,9 @@ export function createViewmodel(camera) {
     lanternLight.decay = 0.8; // claude: flatter falloff: less blow-out at arm's length
     let inten = 26 * flick; // claude: linear decay (set below) so the light reaches the radius edge
     if (flareT > 0) inten *= 2.5;
-    if (!alive) inten = 0;
+    if (!alive || player?.shut) inten = 0; // hooded
     lanternLight.intensity = inten;
-    lanternLight.visible = inten > 0.0001;
+    lanternLight.visible = inten > 0.0001 || !!player?.shut; // hooding must not change the light count (recompiles)
 
     // ---- spent cases tip out as the reload starts
     if (duck <= 0.3) ejected = false;
@@ -445,7 +456,7 @@ export function createViewmodel(camera) {
 
     // ---- cart rattle while riding
     let rattleY = 0, rattleX = 0, rattleR = 0;
-    if (riding) {
+    if (riding && !calmMotion) {
       rattleY = (Math.sin(t * 91.0) * 0.5 + Math.sin(t * 137.0 + 2.1) * 0.35 + Math.sin(t * 53.0) * 0.15) * 0.0022;
       rattleX = (Math.sin(t * 113.0 + 0.7) * 0.5 + Math.sin(t * 67.0 + 3.3) * 0.3) * 0.0016;
       rattleR = Math.sin(t * 79.0 + 1.1) * 0.012;
@@ -468,9 +479,12 @@ export function createViewmodel(camera) {
     lagPitch += (THREE.MathUtils.clamp(lagEuler.x, -0.05, 0.05) - lagPitch) * k;
 
     // ---- apply: left hand
+    const inCorner = ndc && ndc.x * side < -0.3 && ndc.y < -0.2;
+    swing = Math.max(0, Math.min(1, swing + (inCorner ? dt : -dt) / 0.2));
+    const ease = swing * swing * (3 - 2 * swing);
     lantern.position.set(
-      base.lantern.x + breatheX + rattleX - joltAmt * 0.012,
-      base.lantern.y + breathe + rattleY - DUCK_DROP * duck + flareLift - joltAmt * 0.02,
+      base.lantern.x + breatheX + rattleX - joltAmt * 0.012 - side * 0.13 * ease,
+      base.lantern.y + breathe + rattleY - DUCK_DROP * duck + flareLift - joltAmt * 0.02 - 0.1 * ease,
       base.lantern.z + flareLift * 0.1
     );
     lantern.rotation.set(
@@ -488,7 +502,7 @@ export function createViewmodel(camera) {
     gun.rotation.set(
       aimPitch + kick * RECOIL_UP + lagPitch * 0.9 + duck * 0.18 + rattleR * 0.4,
       aimYaw - lagYaw * 0.9,
-      DUCK_TILT * duck - lagYaw * 0.3 + Math.sin(t * 1.05 + 2.0) * 0.015 + rattleR * 0.6
+      DUCK_TILT * duck * side - lagYaw * 0.3 + Math.sin(t * 1.05 + 2.0) * 0.015 + rattleR * 0.6
     );
     hammer.rotation.x = drySnap * 0.9 - kick * 0.5;
     trigger.position.z = 0.004 + kick * 0.004;
@@ -496,7 +510,7 @@ export function createViewmodel(camera) {
     // muzzle flash light
     if (flashLight.visible) {
       const f = Math.max(0, flashLightT / FLASH_LIGHT_TIME);
-      flashLight.intensity = 30 * f;
+      flashLight.intensity = (calmFlash ? 6 : 30) * f;
       matFlash.opacity = 0.35 + 0.65 * f;
     }
   }
@@ -514,6 +528,12 @@ export function createViewmodel(camera) {
       model.position.set(0, -0.012, 0.03);
       model.scale.setScalar(0.92);
       model.traverse((o) => { if (o.isMesh) { o.renderOrder = 10; o.frustumCulled = false; } });
+      model.traverse((o) => { // the grip read as a flat orange block under the lantern: darker, with grain
+        if (o.material?.name !== 'WOOD' || o.material.userData.worn) return;
+        o.material.userData.worn = true;
+        o.material.color.set(0x2e231b);
+        applyBodyTex(o.material, 'cloth');
+      });
       const keepParts = new Set([handR, forearmR, flash, flashLight]);
       for (const c of [...gun.children]) if (!keepParts.has(c)) c.visible = false;
       gun.add(model);
@@ -535,5 +555,5 @@ export function createViewmodel(camera) {
     if (modelCyl) modelCyl.rotation.z = drum.rotation.y; // Blender Y (cylinder axis) becomes glTF Z
   }
 
-  return { update: updateWithModel, onEvent, lanternLight };
+  return { update: updateWithModel, onEvent, lanternLight, setHand, setCalm };
 }

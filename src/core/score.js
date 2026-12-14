@@ -3,15 +3,16 @@
 
 export const POINTS = { kill: 100, headshot: 200, wailer: 200, moth: 20, lurker: 120, boss: 1000, foreman: 600, shade: 250 };
 
-const COMBO_WINDOW = 1.5;
-const MAX_COMBO = 8;
+// Kills without a miss: every KILLS_PER_STEP of them raises the multiplier, up to MAX_COMBO.
+const KILLS_PER_STEP = 3;
+const MAX_COMBO = 4;
 const CLEAR_TIME_PTS = 50;
 const CLEAR_OIL_PTS = 10;
 const PICKUP_PTS = 50;
 const INNOCENT_PENALTY = 2000;
 
 export function makeScore() {
-  return { score: 0, combo: 1, lastKillT: -99, shots: 0, hits: 0 };
+  return { score: 0, combo: 1, streak: 0, bestStreak: 0, shots: 0, hits: 0 };
 }
 
 export function onShot(s) {
@@ -23,22 +24,23 @@ export function onHit(s) {
 }
 
 export function onMiss(s) {
-  return { ...s, combo: 1 };
+  return { ...s, combo: 1, streak: 0 };
 }
 
 export function onKill(s, t, kind) {
-  const combo = t - s.lastKillT <= COMBO_WINDOW ? Math.min(MAX_COMBO, s.combo + 1) : 1;
+  const streak = (s.streak || 0) + 1;
+  const combo = Math.min(MAX_COMBO, 1 + Math.floor(streak / KILLS_PER_STEP));
   // unknown kind falls back to the base kill value
   const base = POINTS[kind] === undefined ? POINTS.kill : POINTS[kind];
-  return { ...s, score: s.score + base * combo, combo, lastKillT: t, kills: (s.kills || 0) + 1 };
+  return { ...s, score: s.score + base * combo, combo, streak, bestStreak: Math.max(s.bestStreak || 0, streak), kills: (s.kills || 0) + 1 };
 }
 
 export function onDamage(s) {
-  return { ...s, combo: 1 };
+  return { ...s, combo: 1, streak: 0 };
 }
 
 export function onInnocent(s) {
-  return { ...s, score: Math.max(0, s.score - INNOCENT_PENALTY), combo: 1 };
+  return { ...s, score: Math.max(0, s.score - INNOCENT_PENALTY), combo: 1, streak: 0 };
 }
 
 export function onPickup(s) {

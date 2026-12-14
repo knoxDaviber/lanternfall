@@ -1,6 +1,7 @@
 // src/gfx/fx.js — particles, projectile visuals, rain, motes.
 // Presentation only: reads game state, never mutates it.
 import * as THREE from 'three';
+import { outlineHull } from './rim.js';
 import { playerPos } from '../core/game.js';
 
 const GLOW_CAP = 3000;
@@ -137,7 +138,15 @@ export function createFx(scene, camera) {
   function buildProjectile(p) {
     const group = new THREE.Group();
     let blob, hitGeo;
-    if (p.kind === 'drop') {
+    if (p.item === 'find') { // a wrapped ledger tied with cord: pale, square, nothing like an oil blob
+      blob = new THREE.Group();
+      const book = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.26, 0.07), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.68, 0.5), toneMapped: false }));
+      const cord = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.025, 0.08), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 0.05, 0.04), toneMapped: false }));
+      book.rotation.z = cord.rotation.z = 0.25;
+      blob.add(book, cord);
+      blob.scale.setScalar(1.5); // readable at 10 m
+      hitGeo = hitGeoDrop;
+    } else if (p.kind === 'drop') {
       const mat = new THREE.MeshBasicMaterial({ toneMapped: false });
       mat.color.setRGB(3, 1.6, 0.4); // overbright amber, blooms
       blob = new THREE.Mesh(dropGeo, mat);
@@ -156,10 +165,11 @@ export function createFx(scene, camera) {
     const hit = new THREE.Mesh(hitGeo, hitMat);
     hit.userData.hit = { kind: 'projectile', id: p.id };
     group.add(blob, hit);
+    if (p.kind === 'drop') { const m = blob.isMesh ? blob : blob.children[0]; outlineHull(m.geometry, m, 1.25); }
     group.position.fromArray(p.pos);
     scene.add(group);
     const entry = { group, blob, hit, light: null, kind: p.kind };
-    if (p.kind === 'drop' && dropLights.length < MAX_DROP_LIGHTS) {
+    if (p.kind === 'drop' && p.item !== 'find' && dropLights.length < MAX_DROP_LIGHTS) {
       const light = new THREE.PointLight(0xffae3b, 3, 4, 1);
       group.add(light);
       entry.light = light;
@@ -192,6 +202,7 @@ export function createFx(scene, camera) {
       lastProjPos.set(p.id, e.group.position);
       e.blob.rotation.y += dt * 1.5;
       e.blob.rotation.x += dt * 0.7;
+      if (p.item === 'find') continue; // turns slowly in place; never pulses or flashes (its id is a string)
       if (p.kind === 'drop') {
         const pulse = 1 + 0.15 * Math.sin(time * 6 + p.id);
         e.blob.scale.setScalar(pulse);
@@ -312,7 +323,7 @@ export function createFx(scene, camera) {
     }
     for (let i = 0; i < 20; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.random() * 1.2;
-      spawn(glow, p.x, p.y + 0.2, p.z,
+      spawn(glow, p.x + Math.cos(a) * 0.2, p.y + Math.random() * 1.5, p.z + Math.sin(a) * 0.2, // spread up the body: a point burst reads as a lamp
         Math.cos(a) * r, 1 + Math.random() * 2, Math.sin(a) * r,
         1.0, 0.42, 0.16, 0.1 + Math.random() * 0.1, 0.6 + Math.random() * 0.5, 2.5, 1.5);
     }
@@ -385,6 +396,12 @@ export function createFx(scene, camera) {
       case 'killed': {
         const p = ev.pos ? new THREE.Vector3().fromArray(ev.pos) : (enemyPos.get(ev.id) || new THREE.Vector3());
         ashBurst(p);
+        if (ev.headshot && ev.point) { // the head bursts
+          const [x, y, z] = ev.point;
+          for (let i = 0; i < 26; i++) spawn(i < 16 ? dust : glow, x, y, z,
+            (Math.random() - 0.5) * 3.5 + ev.dir[0] * 2, Math.random() * 3, (Math.random() - 0.5) * 3.5 + ev.dir[2] * 2,
+            i < 16 ? 0.3 : 1.0, i < 16 ? 0.27 : 0.5, i < 16 ? 0.22 : 0.18, 0.1 + Math.random() * 0.1, 0.5 + Math.random() * 0.4, 5, 1);
+        }
         break;
       }
       case 'oil': {
@@ -402,6 +419,16 @@ export function createFx(scene, camera) {
         }
         break;
       }
+      case 'barrelBurst': { // a low sheet of burning oil, then smoke
+        const [x, y, z] = ev.pos;
+        for (let i = 0; i < 140; i++) {
+          const a = Math.random() * Math.PI * 2, r = Math.random() * 5.5;
+          spawn(glow, x, y - 0.3, z, Math.cos(a) * r, Math.random() * 3.5, Math.sin(a) * r,
+            1.0, 0.3 + Math.random() * 0.4, 0.08, 0.14 + Math.random() * 0.22, 0.5 + Math.random() * 0.8, 1.5, 1.8);
+        }
+        smokePuff(new THREE.Vector3(x, y, z));
+        break;
+      }
       case 'spitShot': {
         const p = lastProjPos.get(ev.id);
         if (p) splatter(p);
@@ -412,8 +439,17 @@ export function createFx(scene, camera) {
         for (let i = 0; i < 120; i++) {
           const a = (i / 120) * Math.PI * 2;
           const vx = Math.cos(a) * 12, vz = Math.sin(a) * 12;
-          spawn(glow, pp.x, pp.y + 1.2, pp.z, vx, (Math.random() - 0.3) * 2, vz,
+          spawn(glow, pp[0], pp[1] + 1.2, pp[2], vx, (Math.random() - 0.3) * 2, vz,
             1.0, 0.8, 0.5, 0.12, 0.8, 0, 0.2);
+        }
+        break;
+      }
+      case 'passThrough': { // unlit Shade: a grey puff where the shot went through
+        const p = enemyPos.get(ev.id);
+        if (p) for (let i = 0; i < 18; i++) {
+          spawn(dust, p.x + (Math.random() - 0.5) * 0.4, p.y + 1.1 + Math.random() * 0.6, p.z,
+            (Math.random() - 0.5) * 1.6, Math.random() * 0.8, (Math.random() - 0.5) * 1.6,
+            0.5, 0.52, 0.56, 0.2 + Math.random() * 0.2, 0.7, -0.2, 2);
         }
         break;
       }
