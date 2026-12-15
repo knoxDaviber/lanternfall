@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import * as G from '../core/game.js';
 import { classifyShot } from '../ui/feedback.js';
+import { shotNote } from '../ui/shotnote.js';
 
 export function createShooter(ctx) {
   const { mouse, input, camera, audio, fb, dispatch, refuse } = ctx;
@@ -9,17 +10,83 @@ export function createShooter(ctx) {
   raycaster.far = 80;
 
   const pickTargets = () => [...ctx.run.world.occluders, ...ctx.run.actors.pickables(), ...ctx.run.fx.pickables(), ...ctx.run.bossView.pickables(), ...ctx.run.setPieces.pickables()];
+
+  // What the player sees counts, not only the hit proxies: an enemy's visible meshes are shootable too
+  // (playtest: whole Hollows shot without a hit). Proxies still decide the zone, so a ray through the
+  // head proxy anywhere along the creature is a headshot. Skinned meshes are posed into a world-space
+  // copy once per trigger pull (raycasting the skinned mesh itself costs ~20 ms a ray).
+  const HEAD_R = 0.17; // unskinned enemies: the whole visible head counts, not only the mesh inside it
+  // skinned: the struck skin itself says whether it is skull (weighted to the head bone)
+  function onSkull(h) {
+    const m = h.object.userData.src, g = m.geometry, bone = m.skeleton.bones.findIndex((b) => b.name === 'head');
+    let w = 0;
+    for (let k = 0; k < 4; k++) if (g.attributes.skinIndex.getComponent(h.face.a, k) === bone) w += g.attributes.skinWeight.getComponent(h.face.a, k);
+    return w > 0.5;
+  }
+  let baked = new Map(), bakedAt = 0;
+  const _v = new THREE.Vector3(), _sph = new THREE.Sphere(), BAKE_MAT = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  function bake(m) {
+    let b = baked.get(m);
+    if (b) return b;
+    const pos = m.geometry.attributes.position, arr = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) { m.getVertexPosition(i, _v); _v.applyMatrix4(m.matrixWorld); _v.toArray(arr, i * 3); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    if (m.geometry.index) g.setIndex(m.geometry.index);
+    b = new THREE.Mesh(g, BAKE_MAT);
+    b.userData.src = m;
+    baked.set(m, b);
+    return b;
+  }
+  const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+  // glows and faded parts are light, not body (tools/shottest.js uses the same rule)
+  const solid = (o) => { const m = Array.isArray(o.material) ? o.material[0] : o.material; return !m || !((m.transparent && m.opacity < 0.2) || (m.isMeshBasicMaterial && m.blending === THREE.AdditiveBlending)); };
+  function skins(proxies) {
+    // poses are good for one trigger pull; the baked copies are never rendered, so nothing to dispose
+    if (performance.now() - bakedAt > 30) { baked = new Map(); bakedAt = performance.now(); }
+    const roots = new Map();
+    const listed = new Set(proxies);
+    for (const p of proxies) {
+      const d = p.userData.hit;
+      if (!d || d.kind !== 'enemy') continue;
+      let r = p; while (r.parent && r.parent.type !== 'Scene') r = r.parent;
+      if (!roots.has(r)) roots.set(r, d.id);
+    }
+    const out = [];
+    for (const [root, id] of roots) {
+      _sph.center.setFromMatrixPosition(root.matrixWorld); _sph.radius = 3.3 * root.scale.y; // from the feet: the lamplighter's lantern reaches ~2.9 m
+      if (!raycaster.ray.intersectsSphere(_sph)) continue;
+      root.traverse((o) => {
+        if (!o.isMesh || listed.has(o) || !shown(o) || !solid(o)) return;
+        const mesh = o.isSkinnedMesh ? bake(o) : o;
+        mesh.userData.skinHit = { kind: 'enemy', id, zone: o.userData.hit?.zone };
+        out.push(mesh);
+      });
+    }
+    return out;
+  }
+  const dataOf = (o) => { if (o.userData.skinHit) return o.userData.skinHit; while (o) { if (o.userData?.hit) return o.userData.hit; o = o.parent; } return null; };
+
   function pick(ndc = mouse.ndc) {
     raycaster.setFromCamera(ndc, camera);
     const targets = pickTargets();
-    const hits = raycaster.intersectObjects(targets, false);
-    if (!hits.length) return { hit: null, point: null, normal: null };
-    const h = hits[0];
-    let o = h.object, data = null;
-    while (o && !data) { data = o.userData?.hit ?? null; o = o.parent; }
+    const hits = raycaster.intersectObjects([...targets, ...skins(targets)], false).sort((a, b) => a.distance - b.distance);
+    // an unseen enemy proxy only names the zone: it can't take a shot from the body you see (ghost hits)
+    const h = hits.find((x) => x.object.userData.skinHit || x.object.userData.hit?.kind !== 'enemy' || (shown(x.object) && solid(x.object)));
+    if (!h) return { hit: null, point: null, normal: null };
+    let data = dataOf(h.object);
+    if (data && data.kind === 'enemy') {
+      // zone from the proxies this ray passes through on the same enemy; head wins
+      const zones = hits.map((x) => dataOf(x.object)).filter((d) => d && d.kind === 'enemy' && d.id === data.id && d.zone);
+      const nearHead = h.object.userData.src ? onSkull(h) : targets.some((m) => m.userData.hit?.id === data.id && m.userData.hit.zone === 'head' && h.point.distanceTo(_v.setFromMatrixPosition(m.matrixWorld)) < HEAD_R);
+      const zone = nearHead || zones.some((d) => d.zone === 'head') ? 'head' : zones[0]?.zone ?? 'body';
+      data = { kind: 'enemy', id: data.id, zone };
+    }
     const normal = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
     const aim = { point: h.point.toArray(), dir: raycaster.ray.direction.toArray() };
-    return { hit: data, point: h.point, normal, wall: !data, aim };
+    // behind: the first shootable thing past a wall on this ray, so a blocked shot can say what stopped it
+    const behind = !data ? hits.filter((x) => x.distance > h.distance).map((x) => dataOf(x.object)).find(Boolean) ?? null : null;
+    return { hit: data, point: h.point, normal, wall: !data, aim, behind };
   }
 
   // Buckshot: a 9-ray spread around the crosshair, resolved as one trigger pull.
@@ -27,51 +94,61 @@ export function createShooter(ctx) {
   function shootSpread() {
     const base = mouse.ndc.clone();
     const hits = [], marks = [], aims = [];
+    let behind = null; // of the middle pellet: what the player was aiming at
     for (const [dx, dy] of SPREAD) {
       mouse.ndc.set(base.x + dx, base.y + dy);
       const r = pick();
       hits.push(r.hit); aims.push(r.aim);
+      if (!dx && !dy) behind = r.behind;
       if (r.point) marks.push(r);
     }
     mouse.ndc.copy(base);
     const res = G.fireSpread(ctx.run.game, hits, aims);
     ctx.run.game = res.game;
-    if (res.events.some((e) => e.type === 'shot')) for (const r of marks) ctx.run.fx.impact(r.point, r.normal, r.hit ? r.hit.kind : 'wall');
+    if (res.events.some((e) => e.type === 'shot')) for (const r of marks) ctx.run.fx.impact(r.point, r.normal, r.hit ? r.hit.kind : 'wall', r.hit?.zone);
     dispatch(res.events);
-    shotFeedback(res.events, marks.length > 0);
+    shotFeedback(res.events, marks.length > 0, behind);
   }
 
-  function shotFeedback(events, struckSomething) {
+  const screenAt = (p) => {
+    const v = _v.fromArray(p).project(camera);
+    return [(v.x + 1) / 2 * window.innerWidth, (1 - v.y) / 2 * window.innerHeight];
+  };
+
+  function shotFeedback(events, struckSomething, behind) {
     const r = classifyShot(events);
     if (!r) return;
     fb.kick();
-    fb.marker(r.kind);
+    const { note, numbers } = shotNote(events, { behind });
+    const kind = note?.kind === 'blocked' ? 'blocked' : r.kind; // stopped by cover, or nothing happened
+    fb.marker(kind);
+    if (note) fb.note(note.text, note.kind);
+    for (const n of numbers) if (n.point) fb.damageNumber(...screenAt(n.point), n.dmg, n.head);
     ctx.run.punch = events.some((e) => e.buck) ? 1.6 : 1; // camera recoil, harder for buckshot
     if (r.text) fb.say(r.text, '#e8dfce', r.kind === 'bad' || r.kind === 'blocked' ? 1700 : 800);
-    const sound = { hit: 'hit', kill: 'killConfirm', head: 'headshotDing', blocked: 'blocked', miss: struckSomething ? 'wallHit' : 'whizz' }[r.kind];
+    const sound = { hit: 'hit', kill: 'killConfirm', head: 'headshotDing', blocked: 'blocked', miss: struckSomething ? 'wallHit' : 'whizz' }[kind];
     if (sound) audio.play(events.some((e) => e.type === 'passThrough') ? 'noEffect' : sound);
     // the bullet landing: wet on a head, a thud through cloth on a body
     if (r.zone) audio.play(r.zone === 'head' ? 'hitFlesh' : 'hitCloth');
   }
 
   function shoot() {
+    bakedAt = 0; // the click reads this frame's pose
     const p = ctx.run.game.player;
     if (p.duck > 0 || input.duckKey || input.duckMouse) return refuse(p.duck > 0.5 ? 'Stand up to fire' : '');
     if (p.cooldown > 0 && p.ammo > 0) { api.queued = true; return; }
     if (p.ammo === 0 && !(p.buck > 0)) return refuse('Empty. Hold Space to reload', 'dryFire');
     if ((ctx.run.game.player.buck || 0) > 0) return shootSpread();
-    const { hit, point, normal, aim } = pick();
+    const { hit, point, normal, aim, behind } = pick();
     const r = G.fire(ctx.run.game, hit, aim);
-    const before = ctx.run.game.score.score;
     ctx.run.game = r.game;
     if (r.events.some(e => e.type === 'shot') && point) {
-      ctx.run.fx.impact(point, normal, hit ? hit.kind : 'wall');
+      ctx.run.fx.impact(point, normal, hit ? hit.kind : 'wall', hit?.zone);
     }
     dispatch(r.events);
-    shotFeedback(r.events, !!point);
+    shotFeedback(r.events, !!point, behind);
     if (r.events.some((e) => e.type === 'killed' && e.headshot)) {
-      const v = point.clone().project(camera);
-      fb.pop((v.x + 1) / 2 * window.innerWidth, (1 - v.y) / 2 * window.innerHeight, '+' + (r.game.score.score - before));
+      fb.pop(...screenAt(point.toArray()), 'Headshot', fb.tone('head')); // main.js pops the points
     }
   }
 

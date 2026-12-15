@@ -3,7 +3,9 @@ import * as THREE from 'three';
 import * as G from './core/game.js';
 import { threats } from './core/threats.js';
 import { compileChapter } from './core/levelgen.js';
+import { frameStats, pickQuality } from './core/lagstats.js';
 import { sampleRail } from './core/rail.js';
+import { createCart } from './gfx/cart.js';
 import { PLAYER, isGuttering } from './core/player.js';
 import { createFeedback } from './ui/feedback.js';
 import { preloadModels } from './gfx/props.js';
@@ -58,21 +60,7 @@ vmScene.add(vmKey);
   vmScene.environmentIntensity = 0.45;
 }
 const vm = createViewmodel(vmCam);
-// The ore cart's front wall: rises into view as you duck, so cover reads as cover.
-const cartWall = new THREE.Group();
-{
-  const iron = new THREE.MeshStandardMaterial({ color: 0x3a3430, roughness: 0.8, metalness: 0.5, flatShading: true });
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.55, 0.04), iron);
-  const lip = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.05, 0.1), iron);
-  lip.position.y = 0.29;
-  cartWall.add(plate, lip);
-  const rivet = new THREE.SphereGeometry(0.012, 6, 4);
-  for (let k = -7; k <= 7; k++) for (const y of [-0.22, 0.22]) {
-    const r = new THREE.Mesh(rivet, iron); r.position.set(k * 0.11, y, 0.025); cartWall.add(r);
-  }
-  cartWall.position.set(0, -1.1, -0.62);
-  vmCam.add(cartWall);
-}
+const cart = createCart(vmCam);
 const vmGlow = new THREE.PointLight(0xff8a2a, 0.5, 1.6, 2);
 vmGlow.position.set(-0.2, -0.12, -0.42);
 vmCam.add(vmGlow);
@@ -123,6 +111,7 @@ const QUALITY = [
   { lights: 12, maxRatio: 1.5, minRatio: 0.7, bloom: 1 },
 ];
 let quality = QUALITY[2];
+const GRAPHICS_SET = 'lanternfall.graphicsSet'; // the player or the first-visit timing has chosen
 function applySettings() {
   const q = QUALITY[settings.quality] || QUALITY[2];
   if (q !== quality) { quality = q; stage.setQuality(q); }
@@ -130,6 +119,7 @@ function applySettings() {
   stage.setPost({ grain: settings.grain });
   vm.setHand?.(settings.hand);
   vm.setCalm?.(settings.calmFlash, settings.calmMotion);
+  fb.options(settings);
   fitUi();
 }
 applySettings();
@@ -141,7 +131,8 @@ const screens = createScreens(uiRoot, {
     ...CHAPTERS.slice(0, save.unlocked).map((c) => ({ title: c.name, notice: NOTICES[c.id] })),
     ...(save.cleared ? [{ title: 'The Great Lamp burns', notice: NOTICES.ending }] : []),
   ].filter((d) => d.notice),
-  setSetting: (k, v) => { settings[k] = v; localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); applySettings(); },
+  onSliderSet: () => audio.play('shot'), // a sample of the loudest sound at the level just picked
+  setSetting: (k, v) => { if (k === 'quality') localStorage.setItem(GRAPHICS_SET, '1'); settings[k] = v; localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); applySettings(); },
   chapters: CHAPTERS.map(c => ({ id: c.id, name: c.name, subtitle: c.subtitle })),
   getSave: () => save,
   onStart: (i) => { hard = false; descend(i); },
@@ -230,6 +221,9 @@ function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.no
   setPaused(false);
   if (atStop === 0 && !loading) showCard(def, i);
   if (level.outdoor) setupFlashFigures(level);
+  // the finale's warm light exists from the start: adding a light mid-game recompiles every material
+  run.dawnLight = new THREE.HemisphereLight(0xffc27a, 0x3a2410, 0);
+  scene.add(run.dawnLight);
   run.warming = prewarm();
   // props arrive async: compile their materials (and shadow depth variants) as soon as they land
   props.ready?.then(() => { if (run && run.props === props) { balanceLights(); (stage.renderer.compileAsync || stage.renderer.compile).call(stage.renderer, scene, camera); } });
@@ -266,11 +260,17 @@ async function loadRun(i, oil, atStop = 0, override, notice) {
     await run.warming;
     placeCamera(0);
     await progress(0.8, 'Lighting the lamp');
+    await autoQuality();
     await stage.renderer.compileAsync(scene, camera);
+    vm.warm?.(true);
+    vmScene.visible = true;
     drawOnce(run.warmed);
+    vm.warm?.(false);
+    if (run.level.stops.some((s) => s.boss)) run.bossView.warm?.(drawOnce);
     await progress(1, 'Ready');
   } catch (e) { console.warn('loading', e); }
   ready = true;
+  resAcc = resN = 0; // loading stalls say nothing about play
   await read;
   loadEl.hidden = true;
   loading = false;
@@ -278,6 +278,7 @@ async function loadRun(i, oil, atStop = 0, override, notice) {
   setPaused(false);
   setAim(mouse.x, mouse.y); // crosshair where the aim really is
   if (atStop === 0) showCard(run.def, run.chapterIndex);
+  if (picked) { fb.say(`Graphics: ${picked}. Change it in Settings (Esc)`, '#ffd08a', 5000); picked = null; }
 }
 
 // The chapter's period document is read while it loads.
@@ -449,6 +450,26 @@ function scorePop(ev, g) {
   setTimeout(() => el.remove(), 900);
 }
 
+// First visit: time this chapter's scene and pick the graphics level, behind the loading screen.
+async function autoQuality() {
+  // a saved Low or Medium from before this existed was the player's own choice
+  if (localStorage.getItem(GRAPHICS_SET) || document.hidden || settings.quality < 2) return;
+  const gl = stage.renderer.getContext(), px = new Uint8Array(4), costs = [];
+  for (let q = 2; q > 0; q--) {
+    settings.quality = q; applySettings(); stage.resize(); balanceLights();
+    await stage.renderer.compileAsync(scene, camera);
+    const ms = [];
+    for (let i = 0; i < 28; i++) { const a = performance.now(); stage.render(0); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); ms.push(performance.now() - a); }
+    costs[q] = frameStats(ms.slice(8)).median; // the first draws still finish shaders
+    if (pickQuality(costs) === q) break;
+  }
+  settings.quality = pickQuality(costs); applySettings(); stage.resize();
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  localStorage.setItem(GRAPHICS_SET, '1');
+  picked = ['Low', 'Medium', 'High'][settings.quality];
+}
+let picked = null; // level chosen by the timing, told to the player once
+
 // ---- light-count padding ----
 // three.js recompiles every material when the number of point lights changes (drops, braziers,
 // lamps and hearts come and go), which froze the game for seconds. Keep the count constant with
@@ -479,9 +500,9 @@ function balanceLights() {
 
 // Compile every enemy type's shaders up front, so a first moth or Foreman doesn't stall the frame.
 async function prewarm() {
-  const { spawnEnemy } = await import('./core/enemies.js');
+  const { spawnEnemy, ENEMY_TYPES } = await import('./core/enemies.js');
   const tmp = createActors(scene);
-  const types = ['hollow', 'lurker', 'wailer', 'moth', 'lamplighter', 'foreman', 'shade'];
+  const types = Object.keys(ENEMY_TYPES);
   const g = { ...run.game, enemies: types.map((t, i) => ({ ...spawnEnemy('warm-' + i, t, { pos: [0, -200, 0], delay: 0 }), state: 'approach', lit: true })) };
   const before = new Set(scene.children);
   try { tmp.sync(g, 0.016); balanceLights(); stage.renderer.compile(scene, camera); } catch (e) { console.warn('prewarm', e); }
@@ -524,7 +545,7 @@ function actionFeedback() {
   lastAmmo = p.ammo;
   fb.cover(down ? (p.ammo < PLAYER.maxAmmo ? 'In cover. Reloading' : 'In cover') : '');
   // the crosshair lights up when a shot would hit something
-  if (++aimTick % 4 === 0) { const h = pick().hit; fb.target(!!h && !down); }
+  if (++aimTick % 8 === 0) { const h = pick().hit; fb.target(!!h && !down); }
 }
 
 // What the player can see: the camera's heading and half its horizontal field of view.
@@ -543,8 +564,12 @@ function warnThreats() {
 }
 const STEP = 1 / 60;
 let acc = 0, last = performance.now();
+let manual = false; // tools/lagtest.js drives tick() itself
 function frame(now) {
   requestAnimationFrame(frame);
+  if (!manual) tick(now);
+}
+function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (run && !flow.paused) {
@@ -578,7 +603,7 @@ function frame(now) {
     safe('vm', () => vm.update(dt, g, mouse.ndc));
     if (lanternLight && run.def.set !== 'town') lanternLight.intensity *= 0.6; // claude: interiors are close; dimmer lamp
     if (lanternLight) { lanternLight.position.set(settings.hand ? 0.45 : -0.45, 0.2 - 0.15 * g.player.duck, 0.55); vmGlow.intensity = lanternLight.intensity * 0.02; vmKey.intensity = g.player.oil > 0 && !g.player.shut ? 3 * Math.min(1, lanternLight.intensity / 50) : 0; } // claude: light from just behind the shoulder, no blow-out at arm's length
-    cartWall.position.y = -1.1 + 0.62 * g.player.duck; cartWall.rotation.x = -0.15 + 0.1 * g.player.duck;
+    safe('cart', () => cart.update(run.aim, settings.turn, g.player.duck, run.sway?.roll));
     if (vmCam.aspect !== camera.aspect) { vmCam.aspect = camera.aspect; vmCam.updateProjectionMatrix(); }
     hud.update(g, run.def);
     if (!flow.paused) hints.update(g);
@@ -597,7 +622,6 @@ function frame(now) {
     if (run.flashFigs) { const on = run.flash > 0.35; for (const gr of run.flashFigs.groups) gr.visible = on; }
     if (run.dawn) {
       run.dawn = Math.min(1, run.dawn + dt / 5);
-      if (!run.dawnLight) { run.dawnLight = new THREE.HemisphereLight(0xffc27a, 0x3a2410, 0); scene.add(run.dawnLight); }
       run.dawnLight.intensity = 2.2 * run.dawn * run.dawn;
       scene.fog.density = 0.045 * (1 - 0.7 * run.dawn);
     }
@@ -659,4 +683,4 @@ requestAnimationFrame(frame);
 screens.showTitle?.();
 startAttract();
 loadEl.hidden = true;
-window.__lf = { get run() { return run; }, startChapter, stage, vm, THREE, G, dispatch, hints, audio, pick, pickTargets, shoot: () => shooter.shoot(), placeCamera, mouse, setPaused, zones: showZones }; // debug handle
+window.__lf = { get run() { return run; }, startChapter, loadRun, step(ms) { manual = true; tick(last + ms); }, resume() { manual = false; last = performance.now(); }, stage, vm, THREE, G, dispatch, hints, audio, pick, pickTargets, shoot: () => shooter.shoot(), placeCamera, mouse, setPaused, zones: showZones }; // debug handle

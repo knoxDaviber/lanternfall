@@ -76,6 +76,17 @@
 
 /* ---------------------------------------------------------- chapter ------- */
 
+.lf-menuhint {
+  position: absolute;
+  top: calc(var(--lf-margin) + 22px);
+  left: var(--lf-margin);
+  font-family: var(--lf-sc);
+  font-size: 12px;
+  letter-spacing: .12em;
+  color: #d9cfbf;
+  opacity: .6;
+}
+
 .lf-chapter {
   position: absolute;
   top: var(--lf-margin);
@@ -367,7 +378,7 @@
 .lf-cross-ring {
   position: absolute;
   inset: 0;
-  border: 2px solid rgba(217, 207, 191, .8);
+  border: 2px solid var(--lf-cross, rgba(217, 207, 191, .8));
   border-radius: 50%;
   box-shadow: 0 0 3px #000, inset 0 0 3px #000;
 }
@@ -382,8 +393,23 @@
   height: 4px;
   margin: -2px 0 0 -2px;
   border-radius: 50%;
-  background: var(--lf-amber);
+  background: var(--lf-cross-dot, var(--lf-amber));
+  box-shadow: 0 0 3px #000;
 }
+
+/* other crosshair styles keep the ring element, unseen, so the shot kick still flashes it */
+.lf-cross[data-style="dot"] .lf-cross-ring,
+.lf-cross[data-style="cross"] .lf-cross-ring { border-color: transparent; box-shadow: none; }
+.lf-cross[data-style="dot"] .lf-cross-dot { width: 6px; height: 6px; margin: -3px 0 0 -3px; }
+.lf-cross[data-style="cross"] .lf-cross-ring {
+  --arm: linear-gradient(var(--lf-cross, #d9cfbf), var(--lf-cross, #d9cfbf));
+  background: var(--arm) left center / 32% 2px, var(--arm) right center / 32% 2px,
+    var(--arm) center top / 2px 32%, var(--arm) center bottom / 2px 32%;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 0 2px #000);
+}
+/* on target: amber and tighter, so it shows without telling colours apart */
+.lf-cross.lf-cross--on[data-style] .lf-cross-ring { border-color: var(--lf-amber); box-shadow: 0 0 8px var(--lf-amber); transform: scale(.8); }
 
 .lf-cross--dim { opacity: .3; }
 

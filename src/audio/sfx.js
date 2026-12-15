@@ -10,7 +10,7 @@
 
 import { createSampleBank } from './samples.js';
 
-const MASTER_LEVEL = 0.8;
+const MASTER_LEVEL = 0.45; // playtest: 0.8 blasted the player at first launch
 const REVERB_SEND_LEVEL = 0.25;
 const IR_SECONDS = 2.2;
 const NOISE_SECONDS = 2;

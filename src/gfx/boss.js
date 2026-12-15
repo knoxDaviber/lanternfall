@@ -364,9 +364,11 @@ export function createBossView(scene) {
     rim.position.set(0, 7, -9);
     const rimTarget = new THREE.Object3D();
     rimTarget.position.set(0, 4, 0);
-    root.add(rimTarget);
+    // outside root, which is hidden until she rises: a light appearing recompiles every material
+    const rimRoot = new THREE.Group();
+    rimRoot.add(rimTarget, rim);
     rim.target = rimTarget;
-    root.add(rim);
+    scene.add(rimRoot);
 
     // --- 1. skirt: draped wax, at most 1.6 m, 32 segments, smooth --------------
     const skirtGeo = track(shapeSkirt(new THREE.LatheGeometry(makeSkirtProfile(), 32)));
@@ -704,7 +706,7 @@ export function createBossView(scene) {
     scene.add(lamp);
 
     return {
-      root, body, head, eyes, mouthPivot, arms, armR, armL, candles, embers,
+      root, rim, rimRoot, body, head, eyes, mouthPivot, arms, armR, armL, candles, embers,
       hearts, heartGroup, mist, mistMat, lamp,
       disposables,
       // view-local animation state
@@ -715,7 +717,7 @@ export function createBossView(scene) {
 
   function teardown() {
     if (!v) return;
-    scene.remove(v.root, v.heartGroup, v.mist, v.lamp);
+    scene.remove(v.root, v.rimRoot, v.heartGroup, v.mist, v.lamp);
     for (const d of v.disposables) d.dispose();
     v = null;
   }
@@ -723,6 +725,7 @@ export function createBossView(scene) {
   function hide() {
     if (!v) return;
     v.root.visible = false;
+    v.rim.intensity = 0;
     v.mist.visible = false;
     v.lamp.visible = false;
     for (const h of v.hearts) h.group.visible = false;
@@ -731,6 +734,7 @@ export function createBossView(scene) {
   function show() {
     if (!v) return;
     v.root.visible = true;
+    v.rim.intensity = 0.8;
     for (const h of v.hearts) h.group.visible = true;
   }
 
@@ -792,7 +796,7 @@ export function createBossView(scene) {
 
   function sync(game, dt) {
     const b = game.boss;
-    if (!b) { teardown(); return; }
+    if (!b) { if (v?.seen) teardown(); return; } // a warmed view waits for her
     if (!v) { v = build(); for (const a of v.arms) resetArm(a); }
     if (v.done) return;
 
@@ -820,12 +824,17 @@ export function createBossView(scene) {
       v.lamp.intensity = 40 * ease(p);
       v.lamp.distance = 60;
       v.lamp.position.set(b.pos[0], b.pos[1] + 3 + 6 * ease(p), b.pos[2]);
-      if (p >= 1) { v.done = true; teardown(); return; }
+      // tearing down here rebuilt her on the next frame (she is still in the game): just leave the lamp lit
+      if (p >= 1) { v.done = true; v.root.visible = v.heartGroup.visible = v.mist.visible = false; v.rim.intensity = 0; return; }
     }
 
-    v.root.visible = true;
+    v.seen = true;
+    v.root.visible = v.heartGroup.visible = true;
     v.root.position.set(b.pos[0], b.pos[1] + yOff + sink, b.pos[2]);
     v.root.rotation.y = Math.atan2(pp[0] - b.pos[0], pp[2] - b.pos[2]);
+    v.rim.intensity = 0.8;
+    v.rimRoot.position.copy(v.root.position);
+    v.rimRoot.rotation.y = v.root.rotation.y;
     v.body.scale.y = scaleY;
     v.body.rotation.z = Math.sin(v.t * 0.7) * 0.02;
     v.body.position.y = Math.sin(v.t * 0.9) * 0.06;
@@ -992,13 +1001,21 @@ export function createBossView(scene) {
   }
 
   function pickables() {
-    if (!v) return [];
+    if (!v?.seen || v.done) return [];
     return v.hearts.map((h) => h.hit);
   }
 
   function dispose() { teardown(); }
 
+  // loading: build her and draw her once, so her rising does not stop to compile
+  function warm(draw) {
+    if (!v) { v = build(); for (const a of v.arms) resetArm(a); }
+    draw([v.root, v.heartGroup, v.mist]);
+    v.root.visible = v.heartGroup.visible = v.mist.visible = false;
+    v.rim.intensity = 0;
+  }
+
   void hide; void show; // kept for parity with the view API; the host only calls sync/onEvent
 
-  return { sync, onEvent, pickables, dispose };
+  return { sync, onEvent, pickables, dispose, warm };
 }

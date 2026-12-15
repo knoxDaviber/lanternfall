@@ -4,6 +4,7 @@ import { applyBodyTex } from './bodytex.js';
 import * as THREE from 'three';
 import { lightRadius, isGuttering } from '../core/player.js';
 import { createCasings } from './casings.js';
+import { handFollow } from '../play/hand_follow.js';
 
 // ASSUMPTION: core/player.js exposes isGuttering(player) -> boolean (true while the flame
 // is sputtering for low oil). If it takes (player, t) instead, the extra arg is ignored harmlessly.
@@ -275,8 +276,19 @@ export function createViewmodel(camera) {
   const flashLight = new THREE.PointLight(COL.flashLight, 0, 12, 2);
   flashLight.castShadow = false;
   flashLight.position.set(0, 0.012, -0.24);
-  flashLight.visible = false;
+  // always visible, dark at rest: toggling visible changes the light count and recompiles every hand material
   gun.add(flashLight);
+
+  // muzzle smoke: three reused puffs in camera space, so they hang in the air while the gun drops back.
+  // Always visible (opacity 0 at rest) so their shader is compiled with everything else.
+  const smoke = [0, 1, 2].map(() => {
+    const s = new THREE.Sprite(keep(new THREE.SpriteMaterial({ alphaMap: glowTex, color: 0x8d8a84, transparent: true, opacity: 0, depthWrite: false })));
+    s.scale.setScalar(0.001);
+    root.add(s);
+    return { s, age: 1, vx: 0, big: 1 };
+  });
+  let smokeNext = 0, loaded = true, lastAmmo = 6;
+  const muzzle = new THREE.Vector3();
 
   mark(root);
   // glass must not write depth, otherwise it can occlude the flame behind it
@@ -286,6 +298,7 @@ export function createViewmodel(camera) {
   // ---------------------------------------------------------------- state
   let t = 0;
   let recoil = 0;         // 1 -> 0 over RECOIL_TIME
+  let heavy = 1;
   let flashT = 0;
   let calmFlash = false, calmMotion = false;
   const setCalm = (f, m) => { calmFlash = !!f; calmMotion = !!m; };
@@ -333,12 +346,17 @@ export function createViewmodel(camera) {
     switch (ev.type) {
       case 'shot':
         recoil = 1;
+        heavy = loaded ? 1.4 : 1; // the first shot after a reload kicks and smokes harder
+        loaded = false;
+        flash.getWorldPosition(muzzle);
+        root.worldToLocal(muzzle);
+        const puff = smoke[smokeNext = (smokeNext + 1) % smoke.length];
+        puff.s.position.copy(muzzle); puff.age = 0; puff.big = heavy; puff.vx = (Math.random() - 0.5) * 0.06;
         flashT = FLASH_TIME;
         flashLightT = FLASH_LIGHT_TIME;
         flash.visible = true;
-        flashLight.visible = true;
         flash.rotation.z = Math.random() * Math.PI;
-        const s = (0.8 + Math.random() * 0.5) * (ev.buck ? 1.7 : 1);
+        const s = (0.8 + Math.random() * 0.5) * (ev.buck ? 1.7 : 1) * heavy;
         flash.scale.setScalar(s * (calmFlash ? 0.45 : 1));
         break;
       case 'dryFire':
@@ -358,13 +376,16 @@ export function createViewmodel(camera) {
 
   // ---------------------------------------------------------------- update
   let aimYaw = 0, aimPitch = 0;
+  const eased = { x: 0, y: 0 }; // the crosshair, smoothed, for the arms
   function update(dt, game, ndc) {
     t += dt;
     // point the barrel along the camera ray through the crosshair (aimed at a spot 25 m out)
+    const k = 1 - Math.exp(-dt * 18);
+    if (ndc) { eased.x += (ndc.x - eased.x) * k; eased.y += (ndc.y - eased.y) * k; }
+    const follow = handFollow(eased, calmMotion);
     if (ndc) {
       const ty = Math.tan(camera.fov * DEG / 2), tz = 25;
-      const dx = ndc.x * ty * camera.aspect * tz - base.gun.x, dy = ndc.y * ty * tz - base.gun.y, dz = -tz - base.gun.z;
-      const k = 1 - Math.exp(-dt * 18);
+      const dx = ndc.x * ty * camera.aspect * tz - base.gun.x - follow.gun.x, dy = ndc.y * ty * tz - base.gun.y - follow.gun.y, dz = -tz - base.gun.z;
       aimYaw += (Math.atan2(-dx, -dz) - aimYaw) * k;
       aimPitch += (Math.atan2(dy, Math.hypot(dx, dz)) - aimPitch) * k;
     }
@@ -385,7 +406,7 @@ export function createViewmodel(camera) {
     }
     if (flashLightT > 0) {
       flashLightT -= dt;
-      if (flashLightT <= 0) flashLight.visible = false;
+      if (flashLightT <= 0) flashLight.intensity = 0;
     }
 
     // ---- flame: height tracks oil, flickers, sputters when guttering
@@ -428,6 +449,16 @@ export function createViewmodel(camera) {
     lanternLight.intensity = inten;
     lanternLight.visible = inten > 0.0001 || !!player?.shut; // hooding must not change the light count (recompiles)
 
+    if (ammo > lastAmmo) loaded = true;
+    lastAmmo = ammo;
+    for (const p of smoke) {
+      if (p.age >= 1) { p.s.material.opacity = 0; continue; }
+      p.age = Math.min(1, p.age + dt / 0.7);
+      p.s.position.x += p.vx * dt; p.s.position.y += 0.12 * dt;
+      p.s.scale.setScalar((0.03 + 0.11 * p.age) * p.big);
+      p.s.material.opacity = 0.4 * (1 - p.age) * Math.min(1, p.age * 6);
+    }
+
     // ---- spent cases tip out as the reload starts
     if (duck <= 0.3) ejected = false;
     else if (!ejected && ammo < 6) {
@@ -463,7 +494,7 @@ export function createViewmodel(camera) {
     }
 
     // ---- recoil / jolt / dry fire
-    const kick = recoil * recoil; // ease out
+    const kick = recoil * recoil * heavy; // ease out
     const joltAmt = jolt * jolt;
 
     // ---- flare lift
@@ -474,29 +505,29 @@ export function createViewmodel(camera) {
     dQ.copy(prevQ).invert().premultiply(curQ);
     lagEuler.setFromQuaternion(dQ, 'YXZ');
     prevQ.copy(curQ);
-    const k = Math.min(1, dt * 12);
-    lagYaw += (THREE.MathUtils.clamp(lagEuler.y, -0.05, 0.05) - lagYaw) * k;
-    lagPitch += (THREE.MathUtils.clamp(lagEuler.x, -0.05, 0.05) - lagPitch) * k;
+    const lagK = Math.min(1, dt * 12);
+    lagYaw += (THREE.MathUtils.clamp(lagEuler.y, -0.05, 0.05) - lagYaw) * lagK;
+    lagPitch += (THREE.MathUtils.clamp(lagEuler.x, -0.05, 0.05) - lagPitch) * lagK;
 
-    // ---- apply: left hand
+    // ---- apply: left hand (no follow while swung aside: the flame must stay on screen)
     const inCorner = ndc && ndc.x * side < -0.3 && ndc.y < -0.2;
     swing = Math.max(0, Math.min(1, swing + (inCorner ? dt : -dt) / 0.2));
     const ease = swing * swing * (3 - 2 * swing);
     lantern.position.set(
-      base.lantern.x + breatheX + rattleX - joltAmt * 0.012 - side * 0.13 * ease,
-      base.lantern.y + breathe + rattleY - DUCK_DROP * duck + flareLift - joltAmt * 0.02 - 0.1 * ease,
+      base.lantern.x + follow.lamp.x * (1 - ease) + breatheX + rattleX - joltAmt * 0.012 - side * 0.13 * ease,
+      base.lantern.y + follow.lamp.y * (1 - ease) + breathe + rattleY - DUCK_DROP * duck + flareLift - joltAmt * 0.02 - 0.1 * ease,
       base.lantern.z + flareLift * 0.1
     );
     lantern.rotation.set(
-      -lagPitch * 0.6 + duck * 0.1 + rattleR * 0.5,
-      -lagYaw * 0.6,
+      follow.lamp.pitch - lagPitch * 0.6 + duck * 0.1 + rattleR * 0.5,
+      follow.lamp.yaw - lagYaw * 0.6,
       Math.sin(t * 0.9) * 0.02 + rattleR
     );
 
     // ---- apply: right hand
     gun.position.set(
-      base.gun.x + breatheX * 0.8 - joltAmt * 0.01,
-      base.gun.y + breathe * 0.9 + rattleY - DUCK_DROP * duck + kick * 0.006 - joltAmt * 0.022,
+      base.gun.x + follow.gun.x + breatheX * 0.8 - joltAmt * 0.01,
+      base.gun.y + follow.gun.y + breathe * 0.9 + rattleY - DUCK_DROP * duck + kick * 0.006 - joltAmt * 0.022,
       base.gun.z + kick * RECOIL_BACK
     );
     gun.rotation.set(
@@ -508,7 +539,7 @@ export function createViewmodel(camera) {
     trigger.position.z = 0.004 + kick * 0.004;
 
     // muzzle flash light
-    if (flashLight.visible) {
+    if (flashLightT > 0) {
       const f = Math.max(0, flashLightT / FLASH_LIGHT_TIME);
       flashLight.intensity = (calmFlash ? 6 : 30) * f;
       matFlash.opacity = 0.35 + 0.65 * f;
@@ -555,5 +586,7 @@ export function createViewmodel(camera) {
     if (modelCyl) modelCyl.rotation.z = drum.rotation.y; // Blender Y (cylinder axis) becomes glTF Z
   }
 
-  return { update: updateWithModel, onEvent, lanternLight, setHand, setCalm };
+  // loading: draw the flash once so its shader is ready before the first shot
+  const warm = (on) => { flash.visible = on; };
+  return { update: updateWithModel, onEvent, lanternLight, setHand, setCalm, warm };
 }

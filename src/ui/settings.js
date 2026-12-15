@@ -11,16 +11,26 @@ export const DEFAULTS = Object.freeze({
   uiScale: 1,
   calmFlash: 0,
   calmMotion: 0,
+  cross: 0,
+  crossColor: 0,
+  marks: 1,
+  numbers: 1,
+  palette: 0,
 });
 
 export const SETTING_ROWS = Object.freeze([
   { label: 'Graphics', key: 'quality', opts: [['Low', 0], ['Medium', 1], ['High', 2]] },
   { label: 'Lamp', key: 'easy', opts: [['Steady', 1], ['Lamp-bearer', 0]] },
-  { label: 'Volume', key: 'volume', opts: [['Off', 0], ['Low', 0.35], ['Normal', 0.7], ['Full', 1]] },
+  { label: 'Volume', key: 'volume', range: [0, 1, 0.05] },
   { label: 'Mouse speed', key: 'sens', opts: [['Slow', 0.6], ['Normal', 1], ['Quick', 1.5], ['Quickest', 2.2]] },
   { label: 'Invert up and down', key: 'invert', opts: [['Off', 0], ['On', 1]] },
   { label: 'View turn', key: 'turn', opts: [['Slight', 0.5], ['Normal', 1], ['Wide', 1.4]] },
   { label: 'Text and dials', key: 'uiScale', opts: [['Small', 0.85], ['Normal', 1], ['Large', 1.25]] },
+  { label: 'Crosshair', key: 'cross', opts: [['Ring', 0], ['Dot', 1], ['Cross', 2]] },
+  { label: 'Crosshair colour', key: 'crossColor', opts: [['Bone', 0], ['Amber', 1], ['Green', 2], ['Blue', 3]] },
+  { label: 'Hit marks', key: 'marks', opts: [['Off', 0], ['Ticks', 1], ['Ring', 2]] },
+  { label: 'Damage numbers', key: 'numbers', opts: [['Off', 0], ['On', 1]] },
+  { label: 'Mark colours', key: 'palette', opts: [['Usual', 0], ['Colourblind', 1]] },
   { label: 'Lantern hand', key: 'hand', opts: [['Left', 0], ['Right', 1]] },
   { label: 'Screen shake', key: 'shake', opts: [['Off', 0], ['On', 1]] },
   { label: 'Camera motion', key: 'calmMotion', opts: [['Full', 0], ['Gentle', 1]] },
@@ -41,7 +51,8 @@ export function parseSettings(text) {
   const out = {};
   for (const row of SETTING_ROWS) {
     const saved = parsed[row.key];
-    out[row.key] = row.opts.some(([, v]) => v === saved) ? saved : DEFAULTS[row.key];
+    if (row.range) out[row.key] = Number.isFinite(saved) ? Math.min(row.range[1], Math.max(row.range[0], saved)) : DEFAULTS[row.key];
+    else out[row.key] = row.opts.some(([, v]) => v === saved) ? saved : DEFAULTS[row.key];
   }
   return out;
 }

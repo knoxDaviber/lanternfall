@@ -236,6 +236,12 @@ export function createScreens(root, handlers) {
       }
       page.appendChild(notice);
 
+      // volume right on the first screen: nobody should have to hunt for it before the first sound
+      const vol = el('div', 'lf-scr-row');
+      vol.appendChild(el('span', 'lf-scr-row-label', 'Volume'));
+      vol.appendChild(slider('volume', [0, 1, 0.05], (typeof h.getSettings === 'function' ? h.getSettings() : {}).volume));
+      page.appendChild(vol);
+
       const nav = menu();
       nav.appendChild(link('Begin the descent', null, () => {
         if (typeof h.onStart === 'function') h.onStart(0);
@@ -362,16 +368,28 @@ export function createScreens(root, handlers) {
 
   /* --- settings (claude): ledger of toggles, saved by main via h.getSettings/h.setSetting ---- */
 
+  // a live slider: sound changes while dragging, so the player hears the level they pick
+  function slider(key, [min, max, step], value) {
+    const r = document.createElement('input');
+    Object.assign(r, { type: 'range', min, max, step, value: value ?? max, className: 'lf-scr-slider' });
+    r.setAttribute('aria-label', key);
+    r.style.cssText = 'width:12em;accent-color:#c9822e;cursor:pointer;vertical-align:middle';
+    r.addEventListener('input', () => { if (typeof h.setSetting === 'function') h.setSetting(key, +r.value); });
+    r.addEventListener('change', () => { if (typeof h.onSliderSet === 'function') h.onSliderSet(key); });
+    return r;
+  }
+
   function showSettings(back = showTitle) {
     present('settings', (page) => {
       page.appendChild(heading('Settings.'));
       page.appendChild(el('div', 'lf-scr-rule'));
       const st = typeof h.getSettings === 'function' ? h.getSettings() : {};
-      for (const { label, key, opts } of SETTING_ROWS) {
+      for (const { label, key, opts, range } of SETTING_ROWS) {
         const row = el('div', 'lf-scr-row');
         row.appendChild(el('span', 'lf-scr-row-label', label));
         const val = el('span', 'lf-scr-row-value');
-        for (const [name, v] of opts) {
+        if (range) val.appendChild(slider(key, range, st[key]));
+        for (const [name, v] of opts || []) {
           const a = link(name, st[key] === v ? 'lf-scr-opt lf-scr-opt--on' : 'lf-scr-opt', () => {
             if (typeof h.setSetting === 'function') h.setSetting(key, v);
             const at = layer.scrollTop; // the list is taller than the screen: stay on the row just changed

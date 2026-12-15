@@ -20,7 +20,8 @@ import { applyBodyTex } from './bodytex.js';
 import { playerPos } from '../core/game.js';
 import { buildShade, animateShade } from './shade.js';
 import { buildLurker as buildCrawler, animateLurker } from './lurker.js';
-import { preloadHollow, hollowReady, buildSkinnedHollow, animateSkinned, hurtSkinned, joltSkinned, killSkinned, deathSkinned } from './hollow.js';
+import { preloadSkinned, skinnedReady, buildSkinned, animateSkinned, hurtSkinned, joltSkinned, killSkinned, deathSkinned } from './hollow.js';
+import { smoothSpeed } from './gait.js';
 
 // ---- palette (assets/STYLE.md) ----
 const C = {
@@ -133,8 +134,9 @@ let SKIN = { // claude: let, so preloadParts() can swap in the Blender-built sku
 // Blender-built parts (assets/src/hollow_*.py) replace the primitive skull and ribcage when they load.
 // Call once before any actor is built; on failure the primitives stay.
 export async function preloadParts() {
-  // the skinned Hollow (assets/models/hollow.glb); on failure the primitive kit below stays in use
-  try { await preloadHollow(); } catch (e) { console.warn('skinned hollow not loaded', e); }
+  // the skinned enemies (assets/models/<kind>.glb); on failure the primitive kit below stays in use
+  // lurker.glb is built but off: art-judge 6/10, pass is 8. Add 'lurker' here to switch it on.
+  for (const k of ['hollow', 'wailer']) try { await preloadSkinned(k); } catch (e) { console.warn(`skinned ${k} not loaded`, e); }
   const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
   const loader = new GLTFLoader();
   const geo = async (name) => {
@@ -788,11 +790,18 @@ function buildLamplighter(id) {
   };
 }
 
-const skinned = (id) => hollowReady() ? buildSkinnedHollow({ eyePair, eyeMat, rand: mulberry32(hashId(id)) }, id) : buildHollow(id);
-const BUILDERS = { hollow: skinned, grabber: skinned, duelist: skinned, lurker: buildLurker, wailer: buildWailer, moth: buildMoth, lamplighter: buildLamplighter, foreman: buildForeman,
+// a lone additive glow, sharing the eyes' sprite program (the Wailer's throat)
+function glowSprite(color) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, transparent: true }));
+  s.raycast = () => {};
+  return s;
+}
+const skinnedOr = (kind, fallback) => (id) => skinnedReady(kind) ? buildSkinned(kind, { eyePair, eyeMat, glow: glowSprite, rand: mulberry32(hashId(id)) }, id) : fallback(id);
+const skinned = skinnedOr('hollow', buildHollow);
+const BUILDERS = { hollow: skinned, grabber: skinned, duelist: skinned, lurker: buildLurker, wailer: skinnedOr('wailer', buildWailer), moth: buildMoth, lamplighter: buildLamplighter, foreman: buildForeman,
   shade: (id) => buildShade({ THREE, part, eyePair, eyeMat }, id),
   // claude: the spider-like crawler (lurker.js) replaces the biped-kit lurker
-  lurker: (id) => buildCrawler({ THREE, part, eyePair, eyeMat, bodyMat, skull: SKIN.head, limb: crawlerLimb() }, id) };
+  lurker: skinnedOr('lurker', (id) => buildCrawler({ THREE, part, eyePair, eyeMat, bodyMat, skull: SKIN.head, limb: crawlerLimb() }, id)) };
 let _crawlerLimb = null;
 function crawlerLimb() {
   if (!_crawlerLimb) {
@@ -854,7 +863,7 @@ export function createActors(scene) {
     for (const m of a.mats) {
       const base = m.userData.base;
       if (!base) continue;
-      m.color.copy(base).lerp(_unlit, 1 - lit01);   // unlit -> cold #151517, never red
+      m.color.copy(base).lerp(m.userData.unlit || _unlit, 1 - lit01);   // unlit -> cold, never red
       m.roughness = 0.95 + 0.05 * (1 - lit01);      // unlit -> roughness 1
       if (a.hurtT > 0 && m.emissive) {
         // white-hot flash only, 0.08 s (hurtT decays over exactly that)
@@ -1108,7 +1117,7 @@ export function createActors(scene) {
       if (!a) { a = makeActor(enemy); }
       // speed estimate
       _v.set(enemy.pos[0], enemy.pos[1], enemy.pos[2]);
-      a.speed = _v.distanceTo(a.prev) / Math.max(dt, 1e-4);
+      a.speed = smoothSpeed(a.speed, _v.distanceTo(a.prev), dt); // one frame alone reads 0 or double on fast screens
       a.prev.copy(_v);
       if (a.hurtT > 0) a.hurtT = Math.max(0, a.hurtT - dt / 0.08);   // 0.08 s flash
       // recoil: a short stagger step along the shot, gone again in JOLT seconds

@@ -6,6 +6,15 @@ import { playerPos } from '../core/game.js';
 
 const GLOW_CAP = 3000;
 const DUST_CAP = 3000;
+// soft, thin smoke for the big puffs (a hard-edged point at this size reads as snow)
+const MIST_FRAG = `
+varying vec3 vColor;
+varying float vAlpha;
+void main() {
+  float a = vAlpha * 0.4 * smoothstep(1.0, 0.0, length(gl_PointCoord - 0.5) * 2.0);
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(vColor, a);
+}`;
 const RAIN_COUNT = 1500;
 const MOTE_COUNT = 300;
 const MAX_DROP_LIGHTS = 6;
@@ -46,7 +55,7 @@ void main() {
   gl_FragColor = vec4(vColor, a);
 }`;
 
-function makeSystem(cap, frag, blending) {
+function makeSystem(cap, frag, blending, maxPx = 14) {
   const pos = new Float32Array(cap * 3);
   const col = new Float32Array(cap * 3);
   const size = new Float32Array(cap);
@@ -58,7 +67,7 @@ function makeSystem(cap, frag, blending) {
   geo.setAttribute('alpha', new THREE.BufferAttribute(alpha, 1));
   geo.setDrawRange(0, cap);
   const mat = new THREE.ShaderMaterial({
-    vertexShader: PARTICLE_VERT,
+    vertexShader: PARTICLE_VERT.replace('14.0', maxPx.toFixed(1)),
     fragmentShader: frag,
     blending,
     transparent: true,
@@ -119,7 +128,9 @@ function updateSystem(sys, dt) {
 export function createFx(scene, camera) {
   const glow = makeSystem(GLOW_CAP, GLOW_FRAG, THREE.AdditiveBlending);
   const dust = makeSystem(DUST_CAP, DUST_FRAG, THREE.NormalBlending);
-  scene.add(glow.points, dust.points);
+  const spark = makeSystem(256, GLOW_FRAG, THREE.AdditiveBlending, 48); // hit flashes: the one thing allowed to be big
+  const mist = makeSystem(128, MIST_FRAG, THREE.NormalBlending, 64);
+  scene.add(glow.points, dust.points, spark.points, mist.points);
 
   // --- projectile visuals -------------------------------------------------
   const projMeshes = new Map();   // id -> { group, blob, hit, light|null, kind }
@@ -356,9 +367,13 @@ export function createFx(scene, camera) {
   let time = 0;
   let outdoor = false;
 
-  function impact(point, normal, kind) {
+  function impact(point, normal, kind, zone) {
     const n = normal;
     if (kind === 'wall') {
+      spawn(spark, point.x + n.x * 0.05, point.y + n.y * 0.05, point.z + n.z * 0.05, 0, 0, 0, 1.0, 0.75, 0.4, 0.5, 0.1, 0, 0);
+      for (let i = 0; i < 6; i++) spawn(mist, point.x + n.x * 0.1, point.y + n.y * 0.1, point.z + n.z * 0.1,
+        n.x * 0.6 + (Math.random() - 0.5) * 0.7, n.y * 0.6 + Math.random() * 0.4, n.z * 0.6 + (Math.random() - 0.5) * 0.7,
+        0.55, 0.48, 0.4, 0.3, 0.45 + Math.random() * 0.2, 0.3, 2);
       for (let i = 0; i < 12; i++) {
         const b = 0.5 + Math.random();
         spawn(glow, point.x, point.y, point.z,
@@ -371,10 +386,19 @@ export function createFx(scene, camera) {
           0.16, 0.15, 0.14, 0.15, 0.8, 0.5, 2);
       }
     } else if (kind === 'enemy') {
-      for (let i = 0; i < 14; i++) {
+      const head = zone === 'head', k = head ? 1.5 : 1;
+      // a short white core, lifted off the skin so the mesh cannot hide it, then streaks
+      spawn(spark, point.x + n.x * 0.12, point.y + n.y * 0.12, point.z + n.z * 0.12, 0, 0, 0,
+        1.0, 0.96, 0.88, head ? 0.3 : 0.45, 0.12, 0, 0);
+      for (let i = 0; i < (head ? 16 : 10); i++) {
+        spawn(spark, point.x + n.x * 0.1, point.y + n.y * 0.1, point.z + n.z * 0.1,
+          (Math.random() - 0.5) * 5 * k, (Math.random() - 0.3) * 4 * k, (Math.random() - 0.5) * 5 * k,
+          1.0, 0.9, 0.7, 0.09, 0.12 + Math.random() * 0.12, 4, 3);
+      }
+      for (let i = 0; i < 22; i++) {
         spawn(dust, point.x, point.y, point.z,
-          (Math.random() - 0.5) * 2.5, Math.random() * 2, (Math.random() - 0.5) * 2.5,
-          0.04, 0.02, 0.02, 0.14, 0.8 + Math.random() * 0.4, 4, 1);
+          (Math.random() - 0.5) * 2.5 - n.x * 1.5, Math.random() * 1.6, (Math.random() - 0.5) * 2.5 - n.z * 1.5,
+          0.11, 0.105, 0.1, 0.2, 0.9 + Math.random() * 0.4, 5, 1); // ash and ichor, never red (STYLE.md)
       }
       for (let i = 0; i < 6; i++) {
         spawn(glow, point.x, point.y, point.z,
@@ -395,7 +419,8 @@ export function createFx(scene, camera) {
     switch (ev.type) {
       case 'killed': {
         const p = ev.pos ? new THREE.Vector3().fromArray(ev.pos) : (enemyPos.get(ev.id) || new THREE.Vector3());
-        ashBurst(p);
+        // a headshot's ash comes off the neck, not the shins
+        ashBurst(ev.headshot ? p.clone().setY(p.y + 1.3) : p);
         if (ev.headshot && ev.point) { // the head bursts
           const [x, y, z] = ev.point;
           for (let i = 0; i < 26; i++) spawn(i < 16 ? dust : glow, x, y, z,
@@ -446,10 +471,11 @@ export function createFx(scene, camera) {
       }
       case 'passThrough': { // unlit Shade: a grey puff where the shot went through
         const p = enemyPos.get(ev.id);
+        const away = p && p.clone().sub(camera.position).setY(0).normalize(); // out through its back
         if (p) for (let i = 0; i < 18; i++) {
-          spawn(dust, p.x + (Math.random() - 0.5) * 0.4, p.y + 1.1 + Math.random() * 0.6, p.z,
-            (Math.random() - 0.5) * 1.6, Math.random() * 0.8, (Math.random() - 0.5) * 1.6,
-            0.5, 0.52, 0.56, 0.2 + Math.random() * 0.2, 0.7, -0.2, 2);
+          spawn(mist, p.x + (Math.random() - 0.5) * 0.4, p.y + 1.1 + Math.random() * 0.6, p.z,
+            away.x * 1.4 + (Math.random() - 0.5) * 1.2, Math.random() * 0.6, away.z * 1.4 + (Math.random() - 0.5) * 1.2,
+            0.2, 0.23, 0.3, 0.35 + Math.random() * 0.25, 0.7, -0.2, 1.5);
         }
         break;
       }
@@ -484,6 +510,8 @@ export function createFx(scene, camera) {
 
     syncProjectiles(game, dt, time);
     updateSystem(glow, dt);
+    updateSystem(spark, dt);
+    updateSystem(mist, dt);
     updateDust(dt);
     updateMotes();
     if (rain) updateRain(dt);
@@ -501,8 +529,9 @@ export function createFx(scene, camera) {
     for (const id of [...projMeshes.keys()]) removeProjectile(id);
     lastProjPos.clear();
     enemyPos.clear();
-    scene.remove(glow.points, dust.points);
-    glow.geo.dispose(); glow.mat.dispose();
+    scene.remove(glow.points, dust.points, spark.points, mist.points);
+    mist.geo.dispose(); mist.mat.dispose();
+    glow.geo.dispose(); glow.mat.dispose(); spark.geo.dispose(); spark.mat.dispose();
     dust.geo.dispose(); dust.mat.dispose();
     dropGeo.dispose(); spitGeo.dispose();
     hitGeoDrop.dispose(); hitGeoSpit.dispose(); hitMat.dispose(); spitMat.dispose();

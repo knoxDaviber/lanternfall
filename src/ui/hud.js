@@ -41,6 +41,7 @@ export function createHud(root) {
 
   // --- top left: chapter name -------------------------------------------
   const nameEl = make(hud, 'div', 'lf-chapter');
+  make(hud, 'div', 'lf-menuhint', 'Esc: menu');
 
   // --- top centre: stop clock as a candle -------------------------------
   const clockEl = make(hud, 'div', 'lf-clock');

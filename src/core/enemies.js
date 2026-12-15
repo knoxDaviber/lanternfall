@@ -388,7 +388,7 @@ export function hitEnemy(e, zone, rng) {
   n.state = 'stagger';
   n.t = 0;
   n.windup = 0;
-  return { enemy: n, events: [{ type: 'hurt', id: e.id, zone: headshot ? 'head' : 'body' }] };
+  return { enemy: n, events: [{ type: 'hurt', id: e.id, zone: headshot ? 'head' : 'body', dmg: e.hp - hp }] };
 }
 
 /**

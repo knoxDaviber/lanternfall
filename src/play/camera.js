@@ -2,14 +2,19 @@
 import * as THREE from 'three';
 import * as G from '../core/game.js';
 import { cameraLook } from '../core/rail.js';
+import { TURN_YAW, TURN_PITCH, cartSway } from './cart_motion.js';
 
 const tmpLook = new THREE.Vector3();
 const TURN_RATE = 3.5; // rad/s: a half turn takes about a second
 export function placeCamera(run, dt, { camera, mouse, settings }) {
   const g = run.game;
   const p = G.playerPos(g);
-  const bob = g.phase === 'riding' && !settings.calmMotion ? Math.sin(g.t * 9) * 0.025 : 0;
-  camera.position.set(p[0], p[1] - 0.75 * g.player.duck + bob, p[2]);
+  // the cart's motion, eased in and out so it does not snap at a stop
+  run.ride = run.ride || 0;
+  run.ride += ((g.phase === 'riding' ? 1 : 0) - run.ride) * (1 - Math.exp(-dt * 4));
+  const sway = cartSway(g.t, settings.calmMotion);
+  run.sway = { x: sway.x * run.ride, y: sway.y * run.ride, roll: sway.roll * run.ride };
+  camera.position.set(p[0], p[1] - 0.75 * g.player.duck + run.sway.y, p[2]);
   const target = cameraLook(g.rider, g.rail);
   // Only the game turns you round (the looks back down the line). Ease the angles, not the look point:
   // a point easing from ahead to behind goes through your own head and flips the view in one frame.
@@ -27,8 +32,10 @@ export function placeCamera(run, dt, { camera, mouse, settings }) {
   run.aim.x += (mouse.ndc.x - run.aim.x) * k;
   run.aim.y += (mouse.ndc.y - run.aim.y) * k;
   run.punch = Math.max(0, (run.punch || 0) - dt * 7);
-  camera.rotateY(-run.aim.x * 0.42 * settings.turn);
-  camera.rotateX(run.aim.y * 0.23 * settings.turn + (settings.calmMotion ? 0 : run.punch * run.punch * 0.018));
+  camera.rotateY(-run.aim.x * TURN_YAW * settings.turn);
+  camera.rotateX(run.aim.y * TURN_PITCH * settings.turn + (settings.calmMotion ? 0 : run.punch * run.punch * 0.018));
+  camera.translateX(run.sway.x);
+  camera.rotateZ(run.sway.roll);
   if (run.shake > 0 && (!settings.shake || settings.calmMotion)) run.shake = 0;
   if (run.shake > 0) {
     run.shake = Math.max(0, run.shake - dt);

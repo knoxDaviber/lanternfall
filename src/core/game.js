@@ -17,7 +17,8 @@
 //    suppressed once the lantern has gone out.
 
 import { mulberry32 } from './rng.js';
-import { floorAt, steer } from './layout.js';
+import { floorAt, steer, isFree } from './layout.js';
+import { separate } from './separation.js';
 import { gradeStop } from './grade.js';
 import { makeEvent, updateEvent, shootEvent, blocksClear } from './events.js';
 import { inView } from './threats.js';
@@ -533,7 +534,8 @@ export function updateGame(g, dt, input) {
       if (res.enemy.alive) kept.push(res.enemy);
       else removeEnemy(s, res.enemy.id);
     }
-    s.enemies = lost ? kept.filter((x) => x.id !== lost) : kept;
+    s.enemies = separate(lost ? kept.filter((x) => x.id !== lost) : kept, // nobody stands inside anybody
+      { dt: simDt, player: pp, free: (x, z) => isFree(layout, x, z, 0.3) });
   }
 
   // 9b. Boss (claude integration).

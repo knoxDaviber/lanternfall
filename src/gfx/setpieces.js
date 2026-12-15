@@ -50,7 +50,7 @@ export function createSetPieces(scene) {
     let hoops = null;
     if (barrel || lamp) {
       hoops = new THREE.Group();
-      for (const y of lamp ? [-0.34, 0.34] : [-0.3, 0.3]) { const h = new THREE.Mesh(hoopGeo, iron); h.position.y = y; if (lamp) h.scale.setScalar(0.75); hoops.add(h); }
+      for (const y of lamp ? [-0.34, 0.34] : [-0.3, 0.3]) { const h = new THREE.Mesh(hoopGeo, iron); h.position.y = y; if (lamp) h.scale.setScalar(0.75); h.userData.hit = body.userData.hit; hoops.add(h); }
       scene.add(hoops);
     }
     scene.add(body);
@@ -125,7 +125,8 @@ export function createSetPieces(scene) {
     pools.delete(id);
   }
 
-  const pickables = () => [...live.values()].flatMap((m) => (m.chain?.visible ? [m.body, m.chain] : [m.body]));
+  // the outline hull and hoops are what the player sees too
+  const pickables = () => [...live.values()].flatMap((m) => [m.body, ...m.body.children, ...(m.chain?.visible ? [m.chain] : []), ...(m.hoops?.children ?? [])]);
 
   function dispose() {
     for (const id of [...live.keys()]) remove(id);

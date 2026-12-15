@@ -1,5 +1,6 @@
 // Feedback for every action: hit markers, short messages, reload ring, damage direction.
 // Uses element.animate so it needs almost no CSS.
+import { markLook, toneColor, crossColor } from './hudopts.js';
 
 /** What one trigger pull did, from its events: { kind, text? } or null if nothing fired. */
 export function classifyShot(events) {
@@ -9,19 +10,15 @@ export function classifyShot(events) {
   if (kill) return { kind: kill.headshot ? 'head' : 'kill', zone: kill.headshot ? 'head' : 'body' }; // the HUD already says "head"
   if (has('innocentHit')) return { kind: 'bad', text: 'A lamplighter! Do not shoot them' };
   if (has('passThrough')) return { kind: 'blocked', text: 'No effect. It can only be hurt in the light' };
-  if (has('heartShielded')) return { kind: 'blocked', text: 'Shielded' };
+  if (has('heartShielded')) return { kind: 'blocked', text: 'Shielded. It can only be hurt in the light' };
   if (has('heartBroken')) return { kind: 'kill', text: 'Heart broken' };
   if (has('miss')) return { kind: 'miss' };
   const hurt = events.find((e) => e.type === 'hurt');
   return hurt ? { kind: 'hit', zone: hurt.zone || 'body' } : { kind: 'hit' };
 }
 
-const MARK = {
-  hit: ['#f4ecdc', 1], kill: ['#ffae3b', 1.5], head: ['#ff4a32', 1.9],
-  blocked: ['#8fa6c0', 1], bad: ['#ff4a32', 1.5], miss: ['#8d877d', 0.6],
-};
-
 export function createFeedback(root) {
+  let opts = {}; // the player's HUD settings, see options()
   const make = (parent, css) => {
     const n = document.createElement('div');
     n.style.cssText = css;
@@ -46,12 +43,17 @@ export function createFeedback(root) {
   const cover = make(layer, 'position:fixed;left:50%;bottom:7%;transform:translateX(-50%);display:none;color:#d9cfbf;' +
     "font:calc(22px * var(--lf-ui,1)) 'IM Fell English SC',serif;text-shadow:0 0 6px #000");
 
+  // under the crosshair, apart from `msg`, so it never talks over a cue ("Now!", "Duck!")
+  const note = make(layer, 'position:fixed;left:50%;top:calc(50% + 34px);transform:translateX(-50%);white-space:nowrap;opacity:0;' +
+    "font:calc(21px * var(--lf-ui,1)) 'IM Fell English SC',serif;letter-spacing:.08em;text-shadow:0 0 6px #000,0 1px 2px #000");
+
   // These two ride on the crosshair, so they follow the aim.
   const cross = root.querySelector('.lf-cross');
   const mark = make(cross, 'position:absolute;inset:-9px;opacity:0;pointer-events:none;zoom:var(--lf-ui,1)');
   for (const r of [45, 135, 225, 315]) {
     make(mark, `position:absolute;left:50%;top:50%;width:3px;height:11px;margin:-5.5px 0 0 -1.5px;background:currentColor;transform:rotate(${r}deg) translateY(-15px)`);
   }
+  const halo = make(cross, 'position:absolute;inset:-9px;border-radius:50%;border:3px solid currentColor;opacity:0;pointer-events:none;zoom:var(--lf-ui,1)');
   // "no effect" is a grey cross, a different shape from the four hit ticks
   const nox = make(cross, 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);opacity:0;pointer-events:none;' +
     'font:40px/1 serif;text-shadow:0 0 4px #000;zoom:var(--lf-ui,1)');
@@ -64,16 +66,37 @@ export function createFeedback(root) {
     el.animate(frames, { duration: ms, easing: 'ease-out' });
   };
 
+  const tone = (kind) => toneColor(kind, opts.palette);
+  function pop(x, y, text, color) {
+    const n = make(layer, `position:fixed;left:${x}px;top:${y}px;transform:translate(-50%,-100%);color:${color};` +
+      "font:calc(30px * var(--lf-ui,1)) 'IM Fell English SC',serif;text-shadow:0 0 6px #000,0 2px 3px #000;white-space:nowrap");
+    n.textContent = text;
+    n.animate([{ opacity: 1, translate: '0 0' }, { opacity: 1, offset: 0.6 }, { opacity: 0, translate: '0 -40px' }],
+      { duration: 800, easing: 'ease-out' }).onfinish = () => n.remove();
+  }
+
   return {
+    options(settings) {
+      opts = settings;
+      cross.dataset.style = ['ring', 'dot', 'cross'][settings.cross] || 'ring';
+      // bone is the stylesheet's own look, so it sets nothing
+      for (const name of ['--lf-cross', '--lf-cross-dot']) {
+        if (settings.crossColor) cross.style.setProperty(name, crossColor(settings.crossColor));
+        else cross.style.removeProperty(name);
+      }
+    },
     marker(kind) {
-      const [color, scale] = MARK[kind] || MARK.hit;
-      if (kind === 'blocked') {
+      const look = markLook(kind, opts);
+      if (!look) return;
+      const { shape, color, scale } = look;
+      if (shape === 'x') {
         nox.style.color = color;
         fade(nox, [{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], 500);
         return;
       }
-      mark.style.color = color;
-      fade(mark, [{ opacity: 1, transform: `scale(${scale * 1.35})` }, { opacity: 1, transform: `scale(${scale})`, offset: 0.4 }, { opacity: 0, transform: `scale(${scale})` }], kind === 'miss' ? 220 : 340);
+      const el = shape === 'ring' ? halo : mark;
+      el.style.color = color;
+      fade(el, [{ opacity: 1, transform: `scale(${scale * 1.35})` }, { opacity: 1, transform: `scale(${scale})`, offset: 0.4 }, { opacity: 0, transform: `scale(${scale})` }], kind === 'miss' ? 220 : 340);
     },
     /** Crosshair kick on every shot; `refused` shakes it red when the trigger does nothing. */
     kick(refused = false) {
@@ -82,13 +105,17 @@ export function createFeedback(root) {
         ? [{ transform: 'translateX(-7px)', borderColor: '#ff4a32' }, { transform: 'translateX(7px)', borderColor: '#ff4a32' }, { transform: 'translateX(-4px)', borderColor: '#ff4a32' }, { transform: 'none' }]
         : [{ transform: 'scale(1.9)', borderColor: '#ffd9a0' }, { transform: 'scale(1)' }], refused ? 260 : 150);
     },
-    /** a number that rises from a point on screen (the score, at a popped head) */
-    pop(x, y, text) {
-      const n = make(layer, `position:fixed;left:${x}px;top:${y}px;transform:translate(-50%,-100%);color:#ffae3b;` +
-        "font:calc(30px * var(--lf-ui,1)) 'IM Fell English SC',serif;text-shadow:0 0 6px #000,0 2px 3px #000;white-space:nowrap");
-      n.textContent = text;
-      n.animate([{ opacity: 1, translate: '0 0' }, { opacity: 1, offset: 0.6 }, { opacity: 0, translate: '0 -40px' }],
-        { duration: 800, easing: 'ease-out' }).onfinish = () => n.remove();
+    /** words that rise from a point on screen: a score or a cue */
+    pop(x, y, text, color = tone('kill')) { pop(x, y, text, color); },
+    /** damage taken, at the struck point; off in settings */
+    damageNumber(x, y, dmg, head) {
+      if (opts.numbers !== 0) pop(x, y, head ? `Head ${dmg}` : String(dmg), tone(head ? 'head' : 'hit'));
+    },
+    tone,
+    note(text, kind) {
+      note.textContent = text;
+      note.style.color = tone(kind);
+      fade(note, [{ opacity: 1 }, { opacity: 1, offset: 0.65 }, { opacity: 0 }], kind === 'miss' ? 450 : 1100);
     },
     target(on) { cross.classList.toggle('lf-cross--on', on); },
     say(text, color = '#e8dfce', ms = 1100) {
