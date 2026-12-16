@@ -4,6 +4,7 @@ import { applyBodyTex } from './bodytex.js';
 import * as THREE from 'three';
 import { lightRadius, isGuttering } from '../core/player.js';
 import { createCasings } from './casings.js';
+import { buildLongGun } from './hands.js';
 import { handFollow } from '../play/hand_follow.js';
 
 // ASSUMPTION: core/player.js exposes isGuttering(player) -> boolean (true while the flame
@@ -82,7 +83,7 @@ export function createViewmodel(camera) {
   const matSteel = keep(std(COL.steel, { metalness: 0.8, roughness: 0.55 }));
   const matWood = keep(std(COL.wood, { roughness: 0.95 }));
   const matGlass = keep(new THREE.MeshStandardMaterial({
-    color: COL.glass, transparent: true, opacity: 0.25, roughness: 0.25,
+    color: COL.glass, transparent: true, opacity: 0.15, roughness: 0.25,
     metalness: 0.0, side: THREE.DoubleSide, depthWrite: false
   }));
   const matEmpty = keep(std(0x14161a, { metalness: 0.4, roughness: 0.9 }));
@@ -147,7 +148,7 @@ export function createViewmodel(camera) {
 
   // flame: cone + sphere, unlit basic material pushed above 1.0 so it blooms
   const matFlame = keep(new THREE.MeshBasicMaterial({ toneMapped: false }));
-  matFlame.color.setRGB(1.6, 1.0, 0.35); // #ffb347 scaled for bloom
+  matFlame.color.setRGB(1.2, 0.8, 0.3); // #ffb347 scaled for bloom
   const flame = new THREE.Group();
   flame.position.set(0, -0.036, 0);
   lantern.add(flame);
@@ -447,7 +448,7 @@ export function createViewmodel(camera) {
     if (flareT > 0) inten *= 2.5;
     if (!alive || player?.shut || player?.snuffed) inten = 0; // hooded
     lanternLight.intensity = inten;
-    lanternLight.visible = inten > 0.0001 || !!player?.shut; // hooding must not change the light count (recompiles)
+    lanternLight.visible = true; // never hide it: the only shadow light, hiding it recompiled 34 shaders (P1); intensity 0 is dark enough
 
     if (ammo > lastAmmo) loaded = true;
     lastAmmo = ammo;
@@ -552,17 +553,7 @@ export function createViewmodel(camera) {
   // forearm and muzzle flash, hide the procedural gun parts. The model's CYLINDER spins with the drum.
   let modelCyl = null, modelRoot = null;
   // long guns: scattergun (twin barrels, forend) and lever rifle (one barrel, loop lever), both on the revolver's hand
-  const longGun = (kind) => {
-    const g = new THREE.Group(); g.visible = false;
-    const barrelGeo = keep(new THREE.CylinderGeometry(0.012, 0.013, 0.46, 8));
-    const offs = kind === 'scattergun' ? [-0.014, 0.014] : [0];
-    for (const x of offs) { const b = part(barrelGeo, matSteel, x, 0.012, -0.25); b.rotation.x = Math.PI / 2; g.add(b); }
-    g.add(part(keep(new THREE.BoxGeometry(0.044, 0.03, 0.16)), matWood, 0, 0.0, -0.17)); // forend
-    g.add(part(keep(new THREE.BoxGeometry(0.036, 0.05, 0.09)), kind === 'lever' ? matSteel : matBrass, 0, 0.0, 0.0)); // receiver
-    if (kind === 'lever') { const loop = part(keep(new THREE.TorusGeometry(0.03, 0.005, 6, 12)), matSteel, 0, -0.045, 0.03); loop.rotation.y = Math.PI / 2; g.add(loop); }
-    g.add(part(keep(new THREE.BoxGeometry(0.03, 0.05, 0.2)), matWood, 0, -0.012, 0.14)); // stock
-    gun.add(g); return g;
-  };
+  const longGun = (kind) => { const g = buildLongGun(kind, { glove: matGlove, steel: matSteel, wood: matWood, sleeve: matGlove }); g.visible = false; g.traverse((o) => { if (o.isMesh) keep(o.geometry); }); gun.add(g); return g; }; // F5: hands.js
   const longs = { scattergun: longGun('scattergun'), lever: longGun('lever') };
   const revParts = []; let shownWeapon = 'revolver';
   function showWeapon(w) {

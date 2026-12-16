@@ -97,6 +97,8 @@ const KINDS = {
   // Hollow variants: same rig, own clips and own silhouette (assets/src/hollow_<kind>.py hooks into hollow_build.py)
   grabber: { zones: HOLLOW_ZONES, gaunt: 1.12, tall: 0.92, eyes: [0.105, 0.075, 0.032], rim: 0.16, rimColor: [0.55, 0.5, 0.42], unlit: [0.4, 0.43, 0.52], restLift: 0.22,
     lift: { shamble: 0.26, lurch: 0.33, idle: 0.26, freeze: 0.24, attack: 0.24, rise: 0.24, death_fwd: 0.25, death_back: 0, death_head: 0 } },
+  sprinter: { zones: HOLLOW_ZONES, gaunt: 0.8, tall: 1.12, eyes: [0.105, 0.075, 0.032], rim: 0.16, rimColor: [0.6, 0.55, 0.5], unlit: [0.45, 0.47, 0.55], restLift: 0.22,
+    lift: { shamble: 0.26, lurch: 0.3, idle: 0.26, freeze: 0.24, attack: 0.24, death_fwd: 0.25, death_back: 0, death_head: 0 } },
   duelist: { zones: HOLLOW_ZONES, gaunt: 0.84, tall: 1.14, eyes: [0.105, 0.075, 0.032], rim: 0.16, rimColor: [0.6, 0.62, 0.7], unlit: [0.45, 0.47, 0.55], restLift: 0.22,
     lift: { shamble: 0.26, lurch: 0.3, idle: 0.26, freeze: 0.26, attack: 0.24, death_fwd: 0.25, death_back: 0, death_head: 0 } },
   wailer: { zones: WAILER_ZONES, gaunt: 1, tall: 1, eyes: [0.135, 0.105, 0.042], rim: 0.16, rimColor: [0.45, 0.58, 0.85], unlit: [0.6, 0.72, 0.95], restLift: 0,
@@ -108,6 +110,8 @@ const KINDS = {
     lift: { idle: 0.02, shamble: 0.03, stagger: 0.03, death_fwd: 0.17, death_back: 0.04, death_head: 0.27 } },
   moth: { zones: MOTH_ZONES, gaunt: 1, tall: 1, eyes: [-0.06, 0.05, 0.017], rim: 0.1, rimColor: [0.5, 0.52, 0.58], unlit: [0.6, 0.62, 0.7], restLift: 0,
     lift: { flutter: 0, idle: 0 } },
+  snuffer: { zones: MOTH_ZONES, gaunt: 1, tall: 1, eyes: [-0.06, 0.05, 0.017], rim: 0.1, rimColor: [0.5, 0.52, 0.58], unlit: [0.6, 0.62, 0.7], restLift: 0,
+    lift: { flutter: 0, idle: 0, snuff: 0 } },
   lurker: { zones: LURKER_ZONES, gaunt: 1, tall: 1, eyes: [0.2, 0.11, 0.085], rim: 0.1, rimColor: [0.42, 0.5, 0.68], unlit: [0.55, 0.62, 0.8], restLift: 0,
     lift: { idle: 0.01, freeze: 0, death_fwd: 0.19, death_back: 0.1, death_head: 0.2 } },
 };
@@ -129,7 +133,7 @@ export function buildSkinned(kind, deps, id) {
   model.traverse((o) => {
     if (!o.isSkinnedMesh) return;
     o.frustumCulled = false; // bind-pose bounds don't follow the clips: culling made them blink near the camera
-    o.material = applyRim(o.material.clone(), { color: [...K.rimColor], strength: K.rim }); // cold edge: keeps the outline past the lantern
+    o.material = applyRim(o.material.clone(), { color: [...K.rimColor], strength: K.rim * 0.6 }); // cold edge: keeps the outline past the lantern
     o.material.color.multiply(tint);
     o.material.userData.base = o.material.color.clone();
     // textured: the kit's near-black unlit colour would erase every detail, so only dim it and cool it
@@ -232,7 +236,8 @@ export function animateSkinned(a, enemy, dt) {
     A.mouth.material.opacity = w * (0.45 + 0.15 * Math.sin(w * 40));
     A.mouth.scale.setScalar(0.05 + 0.13 * w * w);
   }
-  if (A.hold <= 0 && (enemy.type === 'moth' || enemy.type === 'snuffer')) play(A, 'flutter', 0.1); // a moth never walks: wings always beating
+  if (A.hold <= 0 && enemy.type === 'snuffer' && st === 'snuff' && A.act.snuff) play(A, 'snuff', 0.1); // closes over the lantern
+  else if (A.hold <= 0 && (enemy.type === 'moth' || enemy.type === 'snuffer')) play(A, 'flutter', 0.1); // a moth never walks: wings always beating
   else if (A.hold <= 0) {
     if (st === 'inhale' && A.act.inhale) { // scrubbed by the wind-up, so a slower unseen one stays in step
       play(A, 'inhale', 0.25);
@@ -242,9 +247,15 @@ export function animateSkinned(a, enemy, dt) {
       play(A, 'rise', 0.1);
       A.act.rise.paused = true;
       A.act.rise.time = A.act.rise.getClip().duration * (0.35 + 0.6 * (enemy.windup || 0));
+    } else if (enemy.type === 'sprinter' && (st === 'shriek' || st === 'leap' || st === 'run')) { // idle = the shrieking crouch, shamble = the run, lurch = the leap
+      play(A, st === 'shriek' ? 'idle' : st === 'leap' ? 'lurch' : 'shamble', 0.12);
     } else if (st === 'still') play(A, 'freeze', 0.4); // the standoff: not a twitch until the bell
     else if (st === 'windup') play(A, 'lunge', 0.12);
-    else if (st === 'recover') play(A, 'attack', 0.06);
+    else if (st === 'recover') {
+      play(A, 'attack', 0.06);
+      const at = A.act.attack; // P4 (3): the blow lands, the arm stays out for 0.25 s so the hit has a face
+      if (at) { at.paused = (enemy.t || 0) < 0.25; if (at.paused) at.time = at.getClip().duration * 0.45; }
+    }
     else if (st === 'stagger') play(A, 'stagger', 0.15);
     else {
       let name = pickGait(A.cur, a.speed); // walking in the light still walks: freeze is for standing lit

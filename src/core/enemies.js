@@ -21,6 +21,11 @@ const MOTH_WOBBLE_FREQ = 6.0;
 const BURN_PUSH = 2.0;
 /** A wind-up begun out of sight takes this much longer; if never seen, its blow is halved. */
 const UNSEEN_WINDUP = 1.5;
+/** P4: melee enemies start a wind-up only inside the picture, at most MAX_FRONT at once; the rest wait WAIT_DIST out. Active when the world carries `slots`. */
+const MELEE = new Set(['hollow', 'lurker', 'shade', 'foreman']);
+const MAX_FRONT = 3;
+const WAIT_DIST = 3.5;
+export const isBusy = (e) => MELEE.has(e.type) && e.alive !== false && (e.state === 'windup' || e.state === 'recover');
 /** A Wailer left idle beyond FAR_DIST for FAR_PATIENCE seconds creeps closer. */
 const FAR_DIST = 15;
 const FAR_PATIENCE = 6;
@@ -37,16 +42,16 @@ const PERCH_SPEED = 1.1;
  */
 export const ENEMY_TYPES = {
   hollow: { hp: 2, speed: 2.4, reach: 1.6, windup: 0.6, recover: 0.9, dmg: 10, drop: 0.7, dropSize: 10 },
-  lurker: { hp: 1, speed: 4.0, reach: 1.6, windup: 0.55, recover: 0.7, dmg: 8, drop: 0.5, dropSize: 10 },
+  lurker: { hp: 1, speed: 4.0, reach: 1.6, windup: 0.6, recover: 0.7, dmg: 8, drop: 0.5, dropSize: 10 },
   wailer: { hp: 3, inhale: 1.0, rest: 4.5, drop: 1, dropSize: 25 },
   // hangs on the side of the cart and takes lamp oil, then drops off; shoot it or flare it first
-  grabber: { hp: 2, windup: 2.6, dmg: 14, drop: 1, dropSize: 10 },
+  grabber: { hp: 2, windup: 3.5, dmg: 14, drop: 1, dropSize: 10 },
   duelist: { hp: 1, windup: 1.6, dmg: 14, drop: 1, dropSize: 15 }, // the standoff (quickdraw.js)
   moth: { hp: 1, speed: 3.0, dmg: 2, drop: 0, dropSize: 0 },
   lamplighter: { hp: 1, speed: 1.2, drop: 0, dropSize: 0 },
   // claude: the Foreman carries a lit lamp (a lit zone that slows nearby hollows); shoot the lamp and he rushes.
   // claude: the Shade: moves only in the dark, freezes in light, and can only be hurt while lit.
-  shade: { hp: 3, speed: 3.2, reach: 1.5, windup: 0.5, recover: 0.8, dmg: 10, drop: 0.6, dropSize: 15 },
+  shade: { hp: 3, speed: 3.2, reach: 1.5, windup: 0.6, recover: 0.8, dmg: 10, drop: 0.6, dropSize: 15 },
   sprinter: { hp: 2, dmg: 12, drop: 0.5, dropSize: 10 }, // sprinter.js
   snuffer: { hp: 1, drop: 0.6, dropSize: 12 }, // snuffer.js
   foreman: { hp: 10, speed: 0.9, reach: 1.9, windup: 0.8, recover: 1.0, dmg: 18, drop: 1, dropSize: 40, lampRadius: 5 },
@@ -78,6 +83,8 @@ function groundDist(a, b) {
   const dz = a[2] - b[2];
   return Math.sqrt(dx * dx + dz * dz);
 }
+
+const d0 = (n, p) => groundDist(n.pos, p);
 
 /** Unit vector perpendicular to `dir` on the horizontal plane ([0,0,0] if degenerate). */
 function lateral(dir) {
@@ -187,17 +194,22 @@ export function updateEnemy(e, dt, world) {
     }
 
     case 'approach': {
-      const speed = (def.speed || 0) * (n.type === 'foreman' ? (n.lampBroken ? 2.4 : 0.8) : n.type === 'shade' ? (n.lit ? 0 : (guttering ? 1.4 : 1)) : speedMul(n.lit, guttering));
       const goal = e.def?.path?.[n.wp || 0]; // still on the way in
-      const to0 = goal || playerPos;
+      const far = !goal && n.type !== 'sprinter' && groundDist(n.pos, playerPos) > 14 ? 1.6 : 1; // P5: no long walks in the dark
+      const speed = far * (def.speed || 0) * (n.type === 'foreman' ? (n.lampBroken ? 2.4 : 0.8) : n.type === 'shade' ? (n.lit ? 0 : (guttering ? 1.4 : 1)) : speedMul(n.lit, guttering));
+      let to0 = goal || playerPos;
+      if (!goal && w.slots && MELEE.has(n.type) && d0(n, playerPos) <= (def.reach || 1.6) + 0.3 && !w.inFront(n.pos)) to0 = [playerPos[0] + w.front[0] * 1.7, playerPos[1], playerPos[2] + w.front[2] * 1.7]; // round into the picture first
       const d = groundDist(n.pos, to0);
       if (goal && d <= Math.max(speed * dt, 0.1)) {
         n.wp = (n.wp || 0) + 1;
         n.t = t;
-      } else if (!goal && d <= (def.reach || 1.6)) {
+      } else if (!goal && d <= (def.reach || 1.6) && !(w.slots && MELEE.has(n.type) && !(w.inFront(n.pos) && w.slots.n < MAX_FRONT))) {
         n.state = 'windup';
         n.t = 0;
         n.windup = 0;
+        if (w.slots && MELEE.has(n.type)) w.slots.n++;
+      } else if (!goal && w.slots && MELEE.has(n.type) && w.slots.n >= MAX_FRONT && d <= WAIT_DIST) {
+        n.t = t; // the front is full: wait out here, in the picture
       } else if (d > 1e-6) {
         // round crates and rubble when the world knows about them, else straight at the player
         const to = world.steer && world.steer(n.pos, to0, speed, dt);
@@ -241,7 +253,7 @@ export function updateEnemy(e, dt, world) {
 
     case 'recover': {
       if (t >= (def.recover || 0.8)) {
-        n.state = 'windup';
+        n.state = w.slots && MELEE.has(n.type) ? 'approach' : 'windup'; // the slot rule decides who swings next
         n.t = 0;
         n.windup = 0;
       } else {

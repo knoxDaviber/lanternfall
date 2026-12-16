@@ -23,6 +23,7 @@
 
 import { add, dist, len, norm, scale, sub } from './vec.js';
 import { makeRail } from './rail.js';
+import { placeSecret } from './secrets.js';
 import { ENEMY_TYPES } from './enemies.js';
 import { floorAt, fixSpawn, isFree, segmentBlocked } from './layout.js';
 import { planEntry } from './entry.js';
@@ -339,6 +340,7 @@ export function compileChapter(def) {
     };
     if (sdef.frame) stop.frame = sdef.frame;
     if (sdef.intent) stop.intent = sdef.intent;
+    if (sdef.hold) stop.hold = true; // P5: spawns keep their authored times
     const braziers = compileBraziers(sdef.braziers, frame.origin, frame.ahead, layout.halfWidth);
     if (braziers) stop.braziers = braziers;
     const finds = (def.finds || []).filter((x) => x.stop === stops.length).map((x) => {
@@ -359,11 +361,12 @@ export function compileChapter(def) {
       const { at, ...rest } = e;
       return { ...rest, id: `set-${def.id}-${stops.length}-${n}`, floor, pos: [c[0], floor + at[1], c[2]] };
     });
+    for (const p of pieces) if (typeof p.fuel === 'number') p.fuel = pieces[p.fuel].id; // a barricade names its barrel by index
     if (pieces.length) stop.events = pieces;
     // dressing (drawn by gfx/props.js): same `at` frame as set pieces; yaw in degrees from the track direction
     const dress = (sdef.dress || []).map((d) => {
       const c = localToWorld(frame.origin, view.ahead, [d.at[0], 0, d.at[2]]); // at = [right, up, ahead] of where the stop looks
-      return { model: d.model, pos: [c[0], floorAt(layout, c[0], c[2]) + d.at[1], c[2]], yaw: Math.atan2(-view.ahead[0], -view.ahead[2]) + (d.yaw || 0) * Math.PI / 180 };
+      return { model: d.model, pos: [c[0], floorAt(layout, c[0], c[2]) + d.at[1], c[2]], yaw: Math.atan2(-view.ahead[0], -view.ahead[2]) + (d.yaw || 0) * Math.PI / 180, ...(d.onHouse ? { onHouse: true } : {}) };
     });
     if (dress.length) stop.dress = dress;
     if (sdef.scare) { // a lit window with a figure that crosses it on the ride in (gfx/props.js); at = [right, up, ahead] of where the stop looks
@@ -379,6 +382,7 @@ export function compileChapter(def) {
       return { ...rest, id: `count-${def.id}-${stops.length}-${n}`, pos: [c[0], floor + at[1], c[2]] };
     });
     if (counts.length) stop.countdowns = counts;
+    if (sdef.keepLamp) stop.keepLamp = sdef.keepLamp; // E4
     if (sdef.chase) stop.chase = { ...sdef.chase };
     if (sdef.blackout) stop.blackout = { ...sdef.blackout };
     if (sdef.runaway) stop.runaway = { ...sdef.runaway };
@@ -386,11 +390,21 @@ export function compileChapter(def) {
     stops.push(stop);
   }
 
+  // P9: secrets live on the ride that leads to stop `ride`; `at` is 0..1 of that ride, `side` -1 left / 1 right
+  const secrets = (def.secrets || []).map((x, n) => {
+    const a = x.ride > 0 ? stops[x.ride - 1].u : 0, b = stops[x.ride].u;
+    const p = placeSecret(rail, { u: a + (b - a) * x.at, side: x.side, secs: x.secs, height: x.height ?? 0.5 });
+    return { id: `secret-${def.id}-${n}`, pos: p.pos, u0: p.u0, u1: Math.min(p.u1, b), kind: x.kind, text: x.text };
+  });
+
   return {
     id: def.id,
     name: def.name,
+    ...(secrets.length ? { secrets } : {}),
     outdoor: Boolean(def.outdoor),
     dmgScale: def.dmgScale ?? 1,
+    checkpoints: def.checkpoints || [0], // P2: stop indices where a retry wakes
+    drops: def.drops ?? [1, 1.2, 1.8], // F2: drop chance/size factor by oil band (>60, 35-60, <35)
     dropScale: def.dropScale ?? 1, // P4-12: per-chapter oil-drop size, the knob of the oil curve
     speed: num(def.speed),
     points,

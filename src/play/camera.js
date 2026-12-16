@@ -42,7 +42,13 @@ export function placeCamera(run, dt, { camera, mouse, settings }) {
   camera.rotateY(-run.aim.x * TURN_YAW * settings.turn);
   camera.rotateX(run.aim.y * TURN_PITCH * settings.turn + (settings.calmMotion ? 0 : run.punch * run.punch * 0.018));
   camera.translateX(run.sway.x);
-  camera.rotateZ(run.sway.roll);
+  // P4 (4): a grabber on the cart front edge tilts the cart 4 degrees toward its side, with a shake, until it is gone
+  const gr = g.enemies.find((e) => e.alive && e.type === 'grabber' && e.state === 'windup');
+  let want = 0;
+  if (gr) { const r = (gr.pos[0] - p[0]) * Math.cos(run.look.yaw) - (gr.pos[2] - p[2]) * Math.sin(run.look.yaw); want = -Math.sign(r) * 0.07 * Math.min(1, gr.windup * 4.4); }
+  run.grabTilt = (run.grabTilt || 0) + (want - (run.grabTilt || 0)) * (1 - Math.exp(-dt * 12));
+  const shake = settings.calmMotion || !gr ? 0 : Math.sin(g.t * 38) * 0.004;
+  camera.rotateZ(run.sway.roll + run.grabTilt + shake);
   if (run.shake > 0 && (!settings.shake || settings.calmMotion)) run.shake = 0;
   if (run.shake > 0) {
     run.shake = Math.max(0, run.shake - dt);

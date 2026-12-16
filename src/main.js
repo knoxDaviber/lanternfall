@@ -4,6 +4,8 @@ import * as G from './core/game.js';
 import { threats } from './core/threats.js';
 import { makeMoments, feedMoments } from './core/moments.js';
 import { compileChapter } from './core/levelgen.js';
+import { snapshot, restore, checkpointAt } from './core/checkpoint.js';
+import { BASE_FOV } from './core/framing.js';
 import { lightTells } from './core/lighttells.js';
 import { voiceCues } from './audio/voices.js';
 import { frameStats, pickQuality } from './core/lagstats.js';
@@ -18,6 +20,7 @@ import { CHAPTERS, migrateSave } from './data/chapters.js';
 import { NOTICES } from './data/notices.js';
 import { makeEndless } from './data/endless.js';
 import { createHints } from './ui/hints.js';
+import { keepLamp, loadLamps } from './core/lamps.js';
 import { POINTS } from './core/score.js';
 import { createStage } from './gfx/stage.js';
 import { buildWorld } from './gfx/world.js';
@@ -41,6 +44,7 @@ const createFx = await opt('./gfx/fx.js', 'createFx');
 const createAudio = await opt('./audio/sfx.js', 'createAudio');
 const createHud = await opt('./ui/hud.js', 'createHud');
 const createScreens = await opt('./ui/screens.js', 'createScreens');
+const rankFor = await opt('./ui/screens.js', 'rankFor');
 const createBossView = await opt('./gfx/boss.js', 'createBossView');
 const createSetPieces = await opt('./gfx/setpieces.js', 'createSetPieces');
 const createRing = await opt('./gfx/ring.js', 'createRing');
@@ -99,7 +103,6 @@ const save = migrateSave((() => { try { return JSON.parse(localStorage.getItem(S
 const persist = () => localStorage.setItem(SAVE_KEY, JSON.stringify(save));
 
 let hard = false; // the Hardened descent, unlocked after finishing
-const SHOW_EXTRA_MODES = false;
 let run = null; // { chapterIndex, level, game, world, actors, fx, look, totalScore }
 const mouse = { x: innerWidth / 2, y: innerHeight / 2, ndc: new THREE.Vector2() };
 const input = { duck: false, duckKey: false, duckMouse: false, flare: false, shut: false };
@@ -141,8 +144,7 @@ const screens = createScreens(uiRoot, {
   chapters: CHAPTERS.map(c => ({ id: c.id, name: c.name, subtitle: c.subtitle })),
   getSave: () => save,
   onStart: (i) => { hard = false; descend(i); },
-  // Hardened and Endless stay hidden until the main loop has been judged fun (the menu shows them only if given).
-  ...(SHOW_EXTRA_MODES && { onStartHard: (i) => { hard = true; descend(i); }, onStartEndless: () => startEndless() }),
+  onStartHard: (i) => { hard = true; descend(i); }, onStartEndless: () => startEndless(),
   onResume: () => setPaused(false),
   onRestart: () => (run.chapterIndex === -1 ? startEndless() : loadRun(run.chapterIndex)),
   onContinue: () => continueRun(),
@@ -200,6 +202,18 @@ function updateAttract(dt) {
 }
 
 // the countdown ring plus an invisible shootable ball at its centre (hit kind 'countdown')
+// P2: a post by the rail whose flame is lit when the cart arrives (basic material: no new light, no recompile)
+const POST = { g: null };
+function lightLampPost(rd) {
+  POST.g ||= { pole: new THREE.CylinderGeometry(0.04, 0.06, 1.7, 6), flame: new THREE.SphereGeometry(0.13, 8, 6), m1: new THREE.MeshBasicMaterial({ color: 0x3a2a1c }), m2: new THREE.MeshBasicMaterial({ color: 0xffb865 }) };
+  const { pos, tangent } = sampleRail(run.game.rail, rd.u), side = 1.5;
+  const grp = new THREE.Group();
+  const fl = new THREE.Mesh(POST.g.flame, POST.g.m2); fl.position.set(0, 0.95, 0);
+  grp.add(new THREE.Mesh(POST.g.pole, POST.g.m1), fl);
+  grp.position.set(pos[0] - tangent[2] * side, pos[1] + 0.85, pos[2] + tangent[0] * side);
+  scene.add(grp); (run.posts ||= []).push(grp);
+}
+function killRing(r) { if (!r) return; scene.remove(r.group); r.ball?.geometry.dispose(); r.ball?.material.dispose(); r.dispose(); }
 function makeRing() {
   const r = createRing ? createRing() : null;
   if (!r) return null;
@@ -210,24 +224,40 @@ function makeRing() {
 }
 
 function teardown() {
-  stopAttract();
+  stopAttract(); audio.reset();
   if (!run) return;
   if (run.flashFigs) run.flashFigs.acts.dispose();
-  run.world.dispose(); run.props.dispose(); run.actors.dispose(); run.fx.dispose(); run.bossView.dispose(); run.setPieces.dispose(); if (run.ring) { scene.remove(run.ring.group); run.ring.dispose(); }
+  for (const m of run.posts || []) scene.remove(m);
+  run.world.dispose(); run.props.dispose(); run.actors.dispose(); run.fx.dispose(); run.bossView.dispose(); run.setPieces.dispose(); killRing(run.ring);
   if (run.dawnLight) scene.remove(run.dawnLight);
   if (run.warm) run.warm.dispose();
   run = null;
 }
 
-function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.now() & 0xffff) + i) {
+let fogLook = null, sky = null;
+// F3: town sky dome, horizon colour to a darker top; one mesh, no light, follows the camera
+function makeSky(scene) {
+  const g = new THREE.SphereGeometry(300, 16, 8);
+  const lo = new THREE.Color(0x24364c), hi = new THREE.Color(0x0b1420), c = new THREE.Color(), col = [];
+  for (let i = 0; i < g.attributes.position.count; i++) { c.copy(lo).lerp(hi, Math.min(1, Math.max(0, g.attributes.position.getY(i) / 200))); col.push(c.r, c.g, c.b); }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+  m.renderOrder = -10; m.frustumCulled = false; scene.add(m);
+  return m;
+}
+function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.now() & 0xffff) + i, keepScreens = false) {
   teardown();
   const def = override || CHAPTERS[i];
   const level = compileChapter(def);
-  let game = G.makeGame(level, seed, oil, { hard, easy: !!settings.easy });
+  let game = G.makeGame(level, seed, oil, { hard, easy: !!settings.easy, lamps: loadLamps(save) });
   if (atStop > 0) game = { ...game, rider: { u: Math.max(0, level.stops[atStop].u - 10 / game.rail.length), stopIndex: atStop, state: 'moving' } };
   const set = def.set;
-  const LOOK = { town: [0x4a6a9a, 0.35, 0x0b1420], mine: [0x6a4a28, 0.2, 0x0b0805], chapel: [0x7a6238, 0.25, 0x0a0907], cavern: [0x2c4a50, 0.15, 0x05090a] }[set] || [0x3a4660, 0.06, 0x05070a];
-  stage.setFog(set === 'town' ? 0.03 : 0.045, LOOK[2]);
+  // F3: ambient colour, ambient, fog colour, fog density, the old near-black fog (a gutting lantern and a blackout pull back to it)
+  const LOOK = { town: [0x4a6a9a, 0.6, 0x24364c, 0.028, 0x0b1420], mine: [0x6a4a28, 0.35, 0x2a1d0f, 0.04, 0x0b0805], chapel: [0x7a6238, 0.5, 0x2e2216, 0.035, 0x0a0907], cavern: [0x2c4a50, 0.3, 0x14262b, 0.03, 0x05090a] }[set] || [0x3a4660, 0.06, 0x05070a, 0.045, 0x05070a];
+  fogLook = { d: LOOK[3], c: new THREE.Color(LOOK[2]), old: new THREE.Color(LOOK[4]), k: -1, tmp: new THREE.Color() };
+  stage.setFog(LOOK[3], LOOK[2]);
+  if (sky) { scene.remove(sky); sky.geometry.dispose(); sky = null; }
+  if (set === 'town') sky = makeSky(scene);
   stage.setAmbient(LOOK[0], LOOK[1]);
   const houseSlots = [];
   const world = buildWorld(scene, level, set, { houseSlots });
@@ -235,7 +265,7 @@ function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.no
   scene.traverse((o) => { if (o.isMesh && !o.castShadow) o.receiveShadow = true; });
   moments = makeMoments(); slowLeft = 0;
   run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), setPieces: createSetPieces(scene), ring: makeRing(), tells: {}, smoulderT: 0, look: null };
-  screens.hideAll?.();
+  if (!keepScreens) screens.hideAll?.();
   setPaused(false);
   if (atStop === 0 && !loading) showCard(def, i);
   if (level.outdoor) setupFlashFigures(level);
@@ -266,13 +296,13 @@ async function loadRun(i, oil, atStop = 0, override, notice) {
   contCount = pendingCont; pendingCont = 0;
   if (!notice) grabMouse(); // still inside the click that asked for the chapter
   // With a notice up, the chapter builds behind it; "Go down" leaves it, to the bar if the build is not done.
-  let ready = false, read = Promise.resolve();
+  let ready = false, read = Promise.resolve(), gateBtn = null;
   try {
     loadEl.hidden = !!notice;
-    await progress(0.1, 'Trimming the wick');
-    startChapter(i, oil, atStop, override);
+    if (notice) read = new Promise((done) => { gateBtn = screens.showNotice(notice, () => { grabMouse(); screens.hideAll(); loadEl.hidden = true; done(); }, 'Go down', true); });
+    await progress(0.1, 'Trimming the wick'); // the notice is painted before the heavy work starts
+    startChapter(i, oil, atStop, override, undefined, !!notice);
     setPaused(true);
-    if (notice) read = new Promise((done) => screens.showNotice(notice, () => { grabMouse(); screens.hideAll(); loadEl.hidden = ready; done(); }));
     await progress(0.4, 'Building the road down');
     await run.props.ready;
     balanceLights();
@@ -289,7 +319,7 @@ async function loadRun(i, oil, atStop = 0, override, notice) {
     if (run.level.stops.some((s) => s.boss)) run.bossView.warm?.(drawOnce);
     await progress(1, 'Ready');
   } catch (e) { console.warn('loading', e); }
-  ready = true;
+  ready = true; gateBtn?.enable?.();
   resAcc = resN = 0; // loading stalls say nothing about play
   await read;
   loadEl.hidden = true;
@@ -312,8 +342,26 @@ function startEndless() {
   loadRun(-1, 100, 0, makeEndless((Date.now() & 0xffff) ^ 0x5eed));
 }
 
+// P2: retry from the last lit lamp without rebuilding the world (the boss keeps the slow path: its view needs warming)
+function retryHere() {
+  const r = run, snap = r.checkpoint;
+  for (const m of [r.actors, r.bossView, r.setPieces]) m.dispose(); // fx stays: re-creating it leaked 5 geometries a retry
+  killRing(r.ring);
+  Object.assign(r, { actors: createActors(scene), bossView: createBossView(scene), setPieces: createSetPieces(scene), ring: makeRing(), tells: {}, smoulderT: 0, look: null, voices: null, dawn: 0, lampOutSaid: false, flash: 0, shake: 0 });
+  audio.reset();
+  let g = restore(r.level, snap, (Date.now() & 0xffff) + r.chapterIndex, { hard, easy: !!settings.easy, lamps: loadLamps(save) });
+  for (let i = 0; i < 120 && g.rider.state !== 'stopped'; i++) { const u = G.updateGame(g, STEP, { duck: false, view: viewCone() }); g = u.game; }
+  r.game = g; contCount++; moments = makeMoments(); slowLeft = 0; acc = 0;
+  const st = g.rail.stops?.[g.rider.stopIndex];
+  camera.fov = g.phase === 'riding' || !st?.fov ? BASE_FOV : st.fov; camera.updateProjectionMatrix(); // the stop's own view from the first frame
+  Object.assign(r, { aim: { x: 0, y: 0 }, punch: 0, ride: 0 });
+  screens.hideAll?.(); setPaused(false);
+  placeCamera(0);
+}
+
 function continueRun() {
   if (run && run.chapterIndex === -1) return startEndless();
+  if (run?.checkpoint && !run.level.stops[run.checkpoint.stopIndex]?.boss) return retryHere();
   const stopIdx = Math.max(0, run.game.rider.stopIndex);
   const atBoss = !!(run.level.stops[stopIdx] && run.level.stops[stopIdx].boss);
   pendingCont = contCount + 1;
@@ -414,6 +462,10 @@ function onChapterComplete() {
   save.unlocked = Math.max(save.unlocked, Math.min(CHAPTERS.length, i + 2));
   const key = (hard ? 'hard:' : '') + run.def.id;
   save.best[key] = Math.max(save.best[key] || 0, score);
+  save.lamps = keepLamp(loadLamps(save), run.def.id, run.game.lampKept); // E4
+  // C1: the saved rank is capped by the continues used in this run (each costs a letter)
+  const ro = 'SABCD', rk = (save.ranks ||= {}), letter = rankFor ? rankFor(score, contCount) : null;
+  if (letter && (!rk[key] || ro.indexOf(letter) < ro.indexOf(rk[key]))) rk[key] = letter;
   if (i + 1 >= CHAPTERS.length) save.cleared = true;
   // save v2: best grade of every stop and longest run of kills, per chapter (v1 saves only lack the fields)
   save.v = 3;
@@ -545,7 +597,7 @@ function balanceLights() {
   const found = [];
   camera.getWorldPosition(camPos);
   scene.traverseVisible((o) => {
-    if (o.isPointLight && !o.userData.pad) found.push([o.intensity > 0 ? camPos.distanceTo(lightPos.setFromMatrixPosition(o.matrixWorld)) : 1e9, o]);
+    if (o.isPointLight && !o.userData.pad) found.push([o.castShadow ? -1 : o.intensity > 0 ? camPos.distanceTo(lightPos.setFromMatrixPosition(o.matrixWorld)) : 1e9, o]);
   });
   found.sort((x, y) => x[0] - y[0]);
   for (const [, l] of found.slice(quality.lights)) { l.visible = false; culled.push(l); }
@@ -658,6 +710,11 @@ function tick(now) {
       input.flare = false;
       dispatch(r.events, STEP);
       blockedFeedback(r.events);
+      const rd = run.game.rider;
+      if (rd.state === 'stopped' && run.cpIndex !== rd.stopIndex && checkpointAt(run.level, rd.stopIndex) && run.game.phase !== 'dead') { // P2: the cart arrives at a lit lamp
+        run.cpIndex = rd.stopIndex; run.checkpoint = snapshot(run.game); lightLampPost(rd);
+        if (rd.stopIndex > 0) { fb.say('Lamp lit. You will wake here.', '#ffd08a', 2200); audio.play('duelBell'); }
+      }
       acc -= STEP; steps++;
     }
     if (steps === 5) acc = 0;
@@ -690,7 +747,7 @@ function tick(now) {
         const e = g.enemies.find((x) => x.alive && x.state === 'windup' && (x.type === 'grabber' || x.type === 'duelist'));
         const f = (g.pieces || []).find((x) => x.kind === 'falling' && x.state === 'tell');
         const base = { state: 'active', need: 1, hits: 1, jam: 0 };
-        if (e) { const time = e.type === 'grabber' ? 2.6 : 1.6; c = { ...base, kind: e.type, time, left: time * (1 - e.windup), pos: e.pos }; }
+        if (e) { const time = e.type === 'grabber' ? 3.5 : 1.6; c = { ...base, kind: e.type, time, left: time * (1 - e.windup), pos: e.pos }; }
         else if (f) c = { ...base, kind: 'sign', time: f.tell, left: f.tell - f.t, pos: f.pos };
       }
       run.ring.ball.scale.setScalar(c && c.id ? 1 : 0);
@@ -709,14 +766,20 @@ function tick(now) {
     if (!!g.player.shut !== !!run.wasShut) { run.wasShut = !!g.player.shut; audio.play('shutter'); }
     if (run.wasShut && g.player.breath === 0 && !run.outOfBreath) fb.say('You gasp. They hear you.', '#ff6a50', 1400);
     run.outOfBreath = run.wasShut && g.player.breath === 0;
-    scene.fog.density = 0.045 * (1 + 0.25 * (g.player.dark || 0));
+    if (fogLook) { // F3: haze base; low oil and dark pull it back to near-black so a gutting lantern still closes the world
+      const k = Math.max(Math.min(1, Math.max(0, (35 - g.player.oil) / 35)), Math.min(1, (g.player.dark || 0) * 2));
+      if (Math.abs(k - fogLook.k) > 0.01) { fogLook.k = k; fogLook.tmp.copy(fogLook.c).lerp(fogLook.old, k); stage.setFog(fogLook.d * (1 + 0.6 * k), fogLook.tmp); if (sky) sky.visible = k < 0.5; }
+    }
+    if (sky) sky.position.copy(camera.position);
+    if (g.player.darkT > 0 && !run.lampOutSaid) { run.lampOutSaid = true; fb.say('The lamp is out. Shoot a drop of oil', '#ff9a7a', 2200); audio.loop('heartbeat', true, 1); }
+    if (!(g.player.darkT > 0)) run.lampOutSaid = false;
     audio.update(dt, g);
     run.flash = Math.max(0, (run.flash || 0) - dt * 4);
     if (run.flashFigs) { const on = run.flash > 0.35; for (const gr of run.flashFigs.groups) gr.visible = on; }
     if (run.dawn) {
       run.dawn = Math.min(1, run.dawn + dt / 5);
       run.dawnLight.intensity = 2.2 * run.dawn * run.dawn;
-      scene.fog.density = 0.045 * (1 - 0.7 * run.dawn);
+      scene.fog.density = (fogLook ? fogLook.d : 0.045) * (1 - 0.7 * run.dawn);
     }
     stage.setPost({
       oil01: g.player.snuffed ? Math.min(g.player.oil / 100, 0.08) : g.player.oil / 100, // snuffed: the vignette closes
@@ -777,4 +840,4 @@ requestAnimationFrame(frame);
 screens.showTitle?.();
 startAttract();
 loadEl.hidden = true;
-window.__lf = { get run() { return run; }, startChapter, loadRun, step(ms) { manual = true; tick(last + ms); }, resume() { manual = false; last = performance.now(); }, stage, vm, THREE, G, dispatch, hints, audio, pick, pickTargets, shoot: () => shooter.shoot(), placeCamera, mouse, setPaused, zones: showZones }; // debug handle
+window.__lf = { get run() { return run; }, mods: { createActors, createFx, createBossView, createSetPieces, makeRing }, scene, startChapter, loadRun, continueRun, step(ms) { manual = true; tick(last + ms); }, resume() { manual = false; last = performance.now(); }, stage, vm, THREE, G, dispatch, hints, audio, pick, pickTargets, shoot: () => shooter.shoot(), placeCamera, mouse, setPaused, zones: showZones }; // debug handle

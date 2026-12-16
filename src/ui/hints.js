@@ -1,12 +1,12 @@
 // One-time contextual hints (each shown once per save), bottom centre, period voice.
 const KEY = 'lanternfall.hints';
 const TEXT = {
-  beam: 'Low timbers. Duck under them.',
+  beam: 'HOLD SPACE TO DUCK',
   shutter: 'Hold E to hood the lamp. In the black they lose you, until you must breathe.',
-  first: 'Stop them before they reach the cart. The head is quickest.',
-  drop: 'They carry oil. Shoot the drop and the lamp drinks it.',
+  first: 'SHOOT. HEADS FIRST.',
+  drop: 'SHOOT THE OIL',
   empty: 'Hold Space or the right button to duck behind the cart and reload.',
-  brazier: 'Put a shot in the brazier. Fire keeps them slow.',
+  brazier: 'SHOOT THE FIRE: +OIL',
   ghost: 'The lamplighters are not Hollow. Hold your fire.',
   gutter: 'The lamp is guttering. In the dark they run.',
   spit: 'Shoot the black spit out of the air.',
@@ -27,8 +27,19 @@ export function createHints(root) {
   let timer = 0;
   const queue = [];
 
+  // P6: "oil" lessons stay up while the thing is there to shoot (max 12 s), then go; they never queue behind other hints.
+  let stuck = null, stuckT = 0;
+  function stick(id, on) {
+    if (stuck === id) {
+      if (!on || performance.now() - stuckT > 12000) { stuck = null; el.classList.remove('on'); }
+    } else if (on && !stuck && !seen.has(id)) {
+      seen.add(id); localStorage.setItem(KEY, JSON.stringify([...seen]));
+      stuck = id; stuckT = performance.now(); clearTimeout(timer); timer = 0; queue.length = 0;
+      el.textContent = TEXT[id]; el.classList.add('on');
+    }
+  }
   function show(id) {
-    if (seen.has(id)) return;
+    if (seen.has(id) || id === 'drop' || id === 'brazier') return;
     seen.add(id);
     localStorage.setItem(KEY, JSON.stringify([...seen]));
     queue.push(TEXT[id]);
@@ -46,7 +57,6 @@ export function createHints(root) {
     onEvent(ev) {
       if (ev.type === 'beamWarn') show('beam');
       else if (ev.type === 'stopStart') show(ev.boss ? 'boss' : 'first');
-      else if (ev.type === 'killed' && ev.drop) show('drop');
       else if (ev.type === 'spit') show('spit');
       else if (ev.type === 'caught') show(ev.kind === 'frozen' ? 'frozen' : 'seared');
       else if (ev.type === 'spawn' && ev.enemyType === 'lamplighter') show('ghost');
@@ -57,7 +67,9 @@ export function createHints(root) {
     update(game) {
       if (game.player.ammo === 0) show('empty');
       if (game.enemies.some((e) => e.alive) && game.player.dark > 0.25) show('shutter');
-      if (game.phase === 'stop' && game.braziers && game.braziers.length) show('brazier');
+      const drop = game.projectiles.some((p) => p.kind === 'drop' && p.item === 'oil' && p.alive);
+      stick('drop', drop);
+      stick('brazier', game.phase === 'stop' && !!(game.braziers && game.braziers.length));
       if (game.player.oil > 0 && game.player.oil < 25) show('gutter');
       if (game.projectiles.some((p) => p.item === 'shells')) show('shells');
     },

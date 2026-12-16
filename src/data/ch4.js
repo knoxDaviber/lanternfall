@@ -308,6 +308,6 @@ export default {
 
     // (no stop) the end of the line: the cart coasts 20 m past the cage into the
     // light. No spawns, no clock — the ride is over.
-    { len: 20, turn: 0, climb: 0 },
+    { len: 36, turn: 8, climb: 0 },
   ],
 };

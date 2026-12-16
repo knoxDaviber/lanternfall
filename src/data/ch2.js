@@ -35,5 +35,6 @@ export default {
     {len:30, turn:-18, climb:0.5, stop:{clock:14, frame:'side', intent:'calm, a find', look:[-6, 1.5, 6], spawns:[]}},
     {len:20, turn:10, climb:-0.5},
     {len:30, turn:12, climb:0, stop:{clock:55, frame:'mob', intent:'hold out in three waves, each from one side more than the last', look:[0, 1.6, 14], spawns:[{type:'hollow', at:[0, 0, 12], delay:0, count:4, stagger:1, spread:[2, 0, 0]}, {type:'sprinter', at:[0, 0, 26], delay:9}, {type:'hollow', at:[-4, 0, 10], delay:12, count:3, stagger:1, spread:[-1, 0, 0]}, {type:'grabber', at:[1.25, -0.2, 2.1], delay:16}, {type:'hollow', at:[4, 0, 10], delay:20, count:3, stagger:1, spread:[1, 0, 0]}, {type:'wailer', at:[0, 2, 22], delay:26}, {type:'sprinter', at:[0, 0, 26], delay:34, count:2, stagger:3}]}},
+    { len: 36, turn: 8, climb: 0 }, // tail: scenery behind the last stop, no void
   ],
 };

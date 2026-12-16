@@ -152,7 +152,7 @@ export function buildWorld(scene, level, set, opts = {}) {
       pos.push(p.x - g.perp.x * 15, p.y - edge, p.z - g.perp.z * 15);
       pos.push(p.x, p.y, p.z);
       pos.push(p.x + g.perp.x * 15, p.y - edge, p.z + g.perp.z * 15);
-      if (i < pts.length - 1) { const b = i * 3; idx.push(b, b + 3, b + 4, b, b + 4, b + 1, b + 1, b + 4, b + 5, b + 1, b + 5, b + 2); }
+      if (i < pts.length - 1) { const b = i * 3; idx.push(b, b + 4, b + 3, b, b + 1, b + 4, b + 1, b + 5, b + 4, b + 1, b + 2, b + 5); }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -601,14 +601,16 @@ export function buildWorld(scene, level, set, opts = {}) {
     // B4: a lit lamp every 10 m with an amber dust cone (emissive and additive only: no real lights), falling grit
     {
       const lampM = mat({ color: 0x3a2a14, roughness: 0.6, emissive: C.amber, emissiveIntensity: 2.4 });
-      const coneM = new THREE.MeshBasicMaterial({ color: 0xc88a3a, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const coneM = new THREE.MeshBasicMaterial({ color: 0xc88a3a, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, vertexColors: true });
       dynamic.lamps = [];
       for (let d = 6; d < totalLen - 2; d += 10) {
         const f = frameAt(d), side = (Math.floor(d / 10) % 2) ? 1 : -1;
         const p = f.pos.clone().addScaledVector(f.perp, side * 2.3);
         const lm = lampM.clone(), cmat = coneM.clone(); // per-lamp materials so the stop 6 scare can put them out one by one
         const l = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), lm); l.position.set(p.x, p.y + 3.0, p.z); group.add(l);
-        const c = new THREE.Mesh(new THREE.ConeGeometry(1.3, 3.0, 12, 1, true), cmat); c.position.set(p.x, p.y + 1.5, p.z); c.renderOrder = 2; group.add(c);
+        const cg = new THREE.ConeGeometry(1.3, 3.0, 24, 1, true); // fade by vertex colour: full at the lamp, 0 at the floor, no hard rim
+        cg.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: cg.attributes.position.count }, (_, i) => { const v = cg.attributes.position.getY(i) > 0 ? 1 : 0; return [v, v, v]; }).flat(), 3));
+        const c = new THREE.Mesh(cg, cmat); c.position.set(p.x, p.y + 1.5, p.z); c.renderOrder = 2; group.add(c);
         dynamic.lamps.push({ d, lm, cmat, e: lm.emissiveIntensity, o: cmat.opacity });
       }
       const N = 160, gp = new Float32Array(N * 3), gv = [];

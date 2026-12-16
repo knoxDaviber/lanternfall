@@ -334,6 +334,9 @@ export function createScreens(root, handlers) {
         if (chapter && chapter.subtitle) {
           nameCell.appendChild(el('span', 'lf-scr-sub', chapter.subtitle));
         }
+        if (!sealed && best && best[chapter ? chapter.id : index] && typeof h.onStartHard === 'function') { // C1: Hardened opens once the chapter is cleared
+          nameCell.appendChild(link('Hardened', null, () => h.onStartHard(index)));
+        }
         tr.appendChild(nameCell);
 
         const bestCell = el('td', 'lf-scr-td lf-scr-td--best');
@@ -341,7 +344,8 @@ export function createScreens(root, handlers) {
           bestCell.appendChild(el('span', null, 'Sealed.'));
         } else {
           const value = best && best[chapter ? chapter.id : index];
-          bestCell.appendChild(el('span', null, value ? pad7(value) + '  ' + rankFor(value) : '·'));
+          const cap = save.ranks && save.ranks[chapter ? chapter.id : index]; // C1: best rank, already capped by continues
+          bestCell.appendChild(el('span', null, value ? pad7(value) + '  ' + (cap || rankFor(value)) : '·'));
         }
         tr.appendChild(bestCell);
 
@@ -444,7 +448,8 @@ export function createScreens(root, handlers) {
 
   /* --- notice (claude): a period document shown before each chapter ------ */
 
-  function showNotice(n, onDone, label = 'Go down') {
+  function showNotice(n, onDone, label = 'Go down', wait = false) {
+    let enable = () => {};
     present('notice', (page) => {
       page.classList.add('lf-scr-doc', 'lf-scr-doc--' + (n.kind || 'notice'));
       page.appendChild(el('div', 'lf-scr-kicker', n.heading));
@@ -454,9 +459,15 @@ export function createScreens(root, handlers) {
       page.appendChild(body);
       page.appendChild(el('div', 'lf-scr-doc-signed', n.signed));
       const nav = menu();
-      nav.appendChild(link(label, null, () => onDone()));
+      // P3: until the build is done this is not a link: it cannot be clicked into a stall
+      let ready = !wait;
+      const go = link(ready ? label : 'Lighting the lamp', ready ? null : 'lf-scr-wait', () => { if (ready) onDone(); });
+      if (!ready) { go.removeAttribute('href'); go.setAttribute('aria-disabled', 'true'); }
+      enable = () => { ready = true; go.textContent = label; go.classList.remove('lf-scr-wait'); go.setAttribute('href', '#'); go.removeAttribute('aria-disabled'); };
+      nav.appendChild(go);
       page.appendChild(nav);
     });
+    return { enable };
   }
 
   /* --- death ------------------------------------------------------------ */
@@ -474,10 +485,10 @@ export function createScreens(root, handlers) {
       page.appendChild(ledger);
 
       const nav = menu();
-      nav.appendChild(link('Strike a new match', null, () => {
+      nav.appendChild(link('Back to the last lit lamp', null, () => {
         if (typeof h.onContinue === 'function') h.onContinue();
       }));
-      page.appendChild(el('p', 'lf-scr-note', 'Lamp refilled to 60. Score forfeit.'));
+      page.appendChild(el('p', 'lf-scr-note', 'You wake at the last lit lamp, oil at least 60.'));
       nav.appendChild(link('Abandon', null, () => {
         if (typeof h.onQuit === 'function') h.onQuit();
       }));
@@ -501,6 +512,7 @@ export function createScreens(root, handlers) {
       ledger.appendChild(ledgerRow('Hollows put down', String(score.kills || 0)));
       ledger.appendChild(ledgerRow('Oil left', oilText(game)));
       ledger.appendChild(ledgerRow('Best run without a miss', String(score.bestStreak || 0)));
+      if (game && game.lampKept !== undefined && chapterDef?.id !== 'lamp') ledger.appendChild(ledgerRow('Lamps kept', game.lampKept ? 'Lit' : 'Out')); // E4: no text says what it is for
       if (game?.continues) ledger.appendChild(ledgerRow('Continues', String(game.continues)));
       if (game?.findsTotal) ledger.appendChild(ledgerRow('Finds', `${game.finds}/${game.findsTotal}`));
       if (game?.grades?.length) ledger.appendChild(ledgerRow('Stops', game.grades.join(' ')));

@@ -19,6 +19,8 @@ export function makeEvent(def) {
     radius: def.radius ?? 3,
     floor: def.floor ?? 0,
     safe: def.safe ?? false,
+    hp: def.hp ?? 8,
+    fuel: def.fuel ?? null,
   };
 }
 
@@ -59,7 +61,7 @@ export function updateEvent(event, dt, eye) {
       ];
       return { event: { ...event, t, pos }, events };
     }
-    return { event: { ...event, t }, events }; // rope, lamp and barrel: wait to be shot
+    return { event: { ...event, t }, events }; // rope, lamp, barrel and barricade: wait to be shot
   }
 
   if (event.state === 'drop') {
@@ -106,9 +108,30 @@ export function shootEvent(event) {
       events: [{ type: 'barrelBurst', id: event.id, pos: copy(event.pos) }],
     };
   }
+  if (inPlay && event.kind === 'barricade') {
+    const hp = event.hp - 1;
+    const events = [{ type: 'plank', id: event.id, hp }];
+    if (hp <= 0) {
+      events.push({ type: 'barricadeDown', id: event.id, by: 'planks' });
+      return { event: { ...event, state: 'done', t: 0 }, events };
+    }
+    return { event: { ...event, hp }, events };
+  }
+  return { event, events: [] };
+}
+
+export function fuelBlast(event, burstId) {
+  const inPlay = event.state === 'tell' || event.state === 'live';
+  if (inPlay && event.kind === 'barricade' && event.fuel === burstId) {
+    return {
+      event: { ...event, state: 'done', t: 0 },
+      events: [{ type: 'barricadeDown', id: event.id, by: 'blast' }],
+    };
+  }
   return { event, events: [] };
 }
 
 export function blocksClear(event) {
-  return event.kind === 'falling' && event.state !== 'done';
+  if (event.state === 'done') return false;
+  return event.kind === 'falling' || event.kind === 'barricade';
 }

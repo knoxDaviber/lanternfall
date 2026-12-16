@@ -5,10 +5,11 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { applyGrime } from './grime.js';
 
 const loader = new GLTFLoader();
+export const ready = new Map(); // name -> loaded scene, for sync clones
 const cache = new Map(); // name -> Promise<THREE.Object3D|null>
 function load(name) {
   if (!cache.has(name)) {
-    cache.set(name, loader.loadAsync(`assets/models/${name}.glb`).then((g) => g.scene).catch(() => null));
+    cache.set(name, loader.loadAsync(`assets/models/${name}.glb`).then((g) => { ready.set(name, g.scene); return g.scene; }).catch(() => null));
   }
   return cache.get(name);
 }
@@ -32,7 +33,7 @@ function mulberry32(a) {
 }
 
 // Surface detail for Blender materials, matched by their hex name (bkit names materials by colour).
-const GRIME = { '#6d7078': 'stone', '#5d6066': 'stone', '#7a7466': 'plaster', '#6a5240': 'timber', '#4a3a2e': 'timber', '#3e434a': 'slate' };
+const GRIME = { '#6d7078': 'stone', '#5d6066': 'stone', '#7a7466': 'plaster', '#6a5240': 'timber', '#4a3a2e': 'timber', '#3e434a': 'slate', '#5a5048': 'stone', '#8a4f3d': 'stone', '#7a4739': 'stone' };
 function grimeModel(root) {
   root.traverse((m) => {
     if (!m.isMesh) return;
@@ -85,7 +86,16 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
 
   for (const h of houseSlots) pending.push({ house: true, name: h.narrow ? 'house_tall' : HOUSES[Math.floor(rnd() * HOUSES.length)], h });
 
-  for (const st of level.stops) for (const d of st.dress || []) pending.push({ dress: d, name: d.model });
+  for (const st of level.stops) for (const d0 of st.dress || []) {
+    let d = d0;
+    if (d.onHouse) { // F6 (1): doors, balconies and tables sit on the nearest house front, or are dropped
+      let best = null, bd = 6;
+      for (const h of houseSlots) { const dd = Math.hypot(h.pos[0] - d.pos[0], h.pos[2] - d.pos[2]); if (dd < bd) { bd = dd; best = h; } }
+      if (!best) continue;
+      d = { ...d, pos: [best.pos[0] - best.face[0] * 1.15, d.pos[1], best.pos[2] - best.face[1] * 1.15], yaw: Math.atan2(best.face[0], best.face[1]) };
+    }
+    pending.push({ dress: d, name: d.model });
+  }
 
   let disposed = false;
   const ready = Promise.all([...new Set(pending.map((s) => s.name))].map((n) => load(n).then((m) => [n, m]))).then((pairs) => {

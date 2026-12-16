@@ -1044,5 +1044,14 @@ export function createAudio() {
     player.set(mix, level * volume);
   }
   function setVolume(v, sfx = 1) { volume = v; sfxLevel = sfx; if (master) master.gain.value = MASTER_LEVEL * v * sfx; }
-  return { resume, play, voice, music, has: (n) => !!bank?.has(n), loop, update, setVolume, setMuted, preload, debugPeak, get state() { return ctx ? ctx.state : 'none'; } };
+  // P1: back to a clean sound after a death: lowpass open again, every loop off
+  function reset() {
+    if (!ready()) return;
+    const t = ctx.currentTime;
+    masterLP.frequency.cancelScheduledValues(t);
+    masterLP.frequency.setValueAtTime(masterLP.frequency.value, t);
+    masterLP.frequency.linearRampToValueAtTime(20000, t + 0.05);
+    for (const name in loops) loop(name, false, 0);
+  }
+  return { resume, reset, play, voice, music, has: (n) => !!bank?.has(n), loop, update, setVolume, setMuted, preload, debugPeak, get state() { return ctx ? ctx.state : 'none'; } };
 }

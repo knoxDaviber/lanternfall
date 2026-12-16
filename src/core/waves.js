@@ -50,8 +50,21 @@ export function startStop(dir, stopIndex) {
   };
 }
 
+// P5: nobody counted is alive and more are coming: the rest of the list comes forward so the next arrives in PULL s.
+// Opt out: `hold: true`, scares and calm stops, boss, blackout, runaway, anything with a lamplighter (its timing is scripted).
+export const PULL = 0.8;
+function pullForward(dir) {
+  const stop = dir.stops[dir.stopIndex] || {};
+  if (stop.hold || stop.boss || stop.blackout || stop.runaway || /scare|calm/.test(stop.intent || '')) return dir;
+  if (dir.alive.length || dir.pending.some((d) => d.type === 'lamplighter')) return dir;
+  const next = dir.pending.filter((d) => !NON_COUNTING.has(d.type)).reduce((m, d) => Math.min(m, d.delay), Infinity);
+  const gap = next - (dir.t + PULL);
+  return gap > 0 && next < Infinity ? { ...dir, pending: dir.pending.map((d) => ({ ...d, delay: d.delay - gap })) } : dir;
+}
+
 export function updateDirector(dir, dt) {
   if (dir.stopIndex < 0) return { director: { ...dir }, spawnNow: [], timeLeft: dir.timeLeft };
+  dir = pullForward(dir);
   const t = dir.t + dt;
   const timeLeft = Math.max(0, dir.timeLeft - dt);
   const spawnNow = [];

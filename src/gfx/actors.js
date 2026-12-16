@@ -137,7 +137,7 @@ let SKIN = { // claude: let, so preloadParts() can swap in the Blender-built sku
 export async function preloadParts() {
   // the skinned enemies (assets/models/<kind>.glb); on failure the primitive kit below stays in use
   // judged models only: art-judge and anim-judge pass at 7/10, 8 is the goal
-  for (const k of ['hollow', 'grabber', 'duelist', 'wailer', 'lurker', 'foreman', 'lamplighter', 'moth']) try { await preloadSkinned(k); } catch (e) { console.warn(`skinned ${k} not loaded`, e); }
+  for (const k of ['hollow', 'sprinter', 'grabber', 'duelist', 'wailer', 'lurker', 'foreman', 'lamplighter', 'moth', 'snuffer']) try { await preloadSkinned(k); } catch (e) { console.warn(`skinned ${k} not loaded`, e); }
   const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
   const loader = new GLTFLoader();
   const geo = async (name) => {
@@ -803,7 +803,7 @@ const BUILDERS = { hollow: skinned, grabber: skinnedOr('grabber', skinned), duel
   shade: (id) => buildShade({ THREE, part, eyePair, eyeMat }, id),
   // claude: the spider-like crawler (lurker.js) replaces the biped-kit lurker
   lurker: skinnedOr('lurker', (id) => buildCrawler({ THREE, part, eyePair, eyeMat, bodyMat, skull: SKIN.head, limb: crawlerLimb() }, id)) };
-BUILDERS.sprinter = BUILDERS.lurker; BUILDERS.snuffer = BUILDERS.moth; // stand-in bodies until A9 art
+BUILDERS.sprinter = skinnedOr('sprinter', BUILDERS.lurker); BUILDERS.snuffer = skinnedOr('snuffer', BUILDERS.moth); // stand-in bodies until A9 art
 let _crawlerLimb = null;
 function crawlerLimb() {
   if (!_crawlerLimb) {
@@ -891,7 +891,7 @@ export function createActors(scene) {
       for (const m of a.mats) {
         const rim = m.userData.rim;
         if (!rim) continue;
-        for (let i = 0; i < 3; i++) rim.color[i] = rim.base[i] * (1 - lit01) + BURN[i] * (lit01 * flicker / rim.strength);
+        for (let i = 0; i < 3; i++) rim.color[i] = rim.base[i] * (1 - lit01) + BURN[i] * (0.1 * lit01 * flicker / rim.strength);
       }
     }
     // eyes: the only red. faint x1.2 unlit, bright x4 lit, x8 + scale 1.6 in windup

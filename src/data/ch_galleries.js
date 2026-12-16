@@ -374,5 +374,6 @@ export default {
         ],
       },
     },
+    { len: 36, turn: 8, climb: 0 }, // tail: scenery behind the last stop, no void
   ],
 };

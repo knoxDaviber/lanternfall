@@ -27,6 +27,17 @@ addSpawn(galleries, 10, { type: 'shade', at: [0, 0, 24], delay: 2, count: 3, sta
 addSpawn(ch4, 2, { type: 'shade', at: [-6, 0, 24], delay: 2, count: 3, stagger: 2, spread: [6, 0, 0] });
 addSpawn(ch4, 6, { type: 'shade', at: [0, 0, 26], delay: 3, count: 4, stagger: 2, spread: [3, 0, 1] });
 
+// F2: the mouth and the chapel get lean oil ([0.4, 1, 1.8]) and 1.3 times the hollows, lurkers and shades (not at scare or calm stops).
+function leanOil(ch) {
+  ch.drops = [0.4, 1, 1.2];
+  for (const { stop } of ch.track) {
+    if (!stop || stop.boss || /scare|calm/.test(stop.intent || '')) continue;
+    stop.spawns = stop.spawns.map((sp) => (['hollow', 'lurker', 'shade'].includes(sp.type) && sp.count > 1 ? { ...sp, count: Math.round(sp.count * 1.3) } : sp));
+  }
+}
+leanOil(ch2);
+leanOil(ch3);
+
 // Set pieces: "something follows the cart". The camera turns to face back down the line.
 function insertStop(ch, segIndex, len, stop) {
   ch.track.splice(segIndex, 0, { len, turn: 0, climb: 0, stop });
@@ -66,33 +77,34 @@ function addGrab(ch, stop, side, delay) {
   const r = side < 0 ? -0.8 : 1.25, a = side < 0 ? 2.7 : 2.1; // further in on the left, clear of the lantern
   st.spawns.push({ type: 'grabber', at: [r * Math.cos(yaw) + a * Math.sin(yaw), -0.2, a * Math.cos(yaw) - r * Math.sin(yaw)], delay });
 }
-addGrab(ch1, 8, 1, 12);
+// P4 (4): the gate keeps its barricade stop 8 free of the Grabber (the grab goes to mouth stops 5 and 11)
 
 // Dressing (props with a story), by stop: model, at = [right, up, ahead] along the track, at is relative to where the stop looks (so it is in view); yaw in degrees off facing the player.
 function addDress(ch, stop, ...items) {
   const st = ch.track.filter((s) => s.stop)[stop].stop;
   st.dress = [...(st.dress || []), ...items];
 }
-const dress = (model, at, yaw = 0) => ({ model, at, yaw });
+const ON_HOUSE = new Set(['door_barred', 'balcony', 'table_laid']); // F6 (1): snapped to a house front by gfx/props.js
+const dress = (model, at, yaw = 0) => ({ model, at, yaw, ...(ON_HOUSE.has(model) ? { onHouse: true } : {}) });
 ch1.track.filter((t) => t.stop)[5].stop.scare = { at: [0, 2.6, 16] }; // the lit window with a figure, seen on the ride in
 addDress(ch1, 0, dress('door_barred', [-2, 0, 6], 20));
 addDress(ch1, 2, dress('lamp_post_dead', [2, 0, 6], 0));
 addDress(ch1, 3, dress('door_barred', [2, 0, 6], -20));
 addDress(ch1, 5, dress('balcony', [-3, 0, 8], 0));
-addDress(ch1, 8, dress('handcart_barricade', [0.5, 0, 6], 15));
-addDress(ch1, 9, dress('table_laid', [-1.5, 0, 5], 10));
+addDress(ch1, 9, dress('table_laid', [-2.2, 0, 5], 10));
 addDress(ch1, 11, dress('washing_line', [0, 0, 7], 0));
 addDress(ch1, 12, dress('lamp_post_dead', [-2, 0, 6], 0));
 addDress(ch2, 0, dress('lamp_board', [-2.5, 0, 6], 90), dress('cage_empty', [2.5, 0, 7], -90));
-addDress(ch2, 3, dress('brick_burst', [-1, 0, 11], 0));
+addDress(ch2, 3, dress('brick_burst', [-1.7, 0, 11], 0));
 addDress(ch2, 12, dress('lamp_lattice', [-2.5, 0, 9], 90));
-addGrab(pithead, 3, -1, 6);
-addGrab(pithead, 8, 1, 8);
+addDress(ch3, 9, dress('chandelier', [0, 2.2, 7], 0)); // F7: hangs over the blackout stop
+addGrab(pithead, 5, -1, 6);
+addGrab(pithead, 11, 1, 8);
 addGrab(galleries, 2, 1, 5);
 addGrab(galleries, 8, -1, 5);
 addGrab(ch4, 2, -1, 6);
 addGrab(ch4, 7, 1, 8);
-addEvents(ch1, 8, barrel([1.6, 0.52, 9]));
+addEvents(ch1, 8, barrel([1.6, 0.52, 9]), { kind: 'barricade', at: [0, 0.8, 6.5], delay: 0, tell: 0, fuel: 0 }); // P4b: the cart cannot leave until it is shot apart or burnt
 addEvents(pithead, 4, barrel([-1.6, 0.52, 9]));
 addEvents(galleries, 7, barrel([-1.3, 0.52, 8]));
 addEvents(ch4, 5, barrel([1.6, 0.52, 9]));
@@ -142,6 +154,8 @@ addEvents(galleries, 2, lamp([1, 3.0, 11]));
 addEvents(ch4, 2, lamp([0, 4, 12]));
 
 // The pithead (old index 1) left the play order; its file stays for after 1.0.
+// P2: where a retry wakes (stop indices, after all inserted stops)
+ch1.checkpoints = [0, 4, 8, 12]; ch2.checkpoints = [0, 4, 7, 11]; ch3.checkpoints = [0, 3, 5, 8, 11]; galleries.checkpoints = [0, 3, 6, 8, 11]; ch4.checkpoints = [0, 3, 5, 8];
 export const CHAPTERS = [ch1, ch2, ch3, galleries, ch4];
 
 // Saves from the six-entry list count unlocked chapters by index: drop the pithead's slot. Bests are keyed by id and stay valid.
@@ -157,3 +171,6 @@ export function migrateSave(sv) {
 }
 // Finds (lore scraps and small rewards), by chapter id; stop = index after the set pieces are in.
 for (const ch of CHAPTERS) ch.finds = FINDS[ch.id];
+// P9: secrets on the rides (ride n leads to stop n; at = 0..1 along it). First one: gate, easiest, to the right.
+const SECRETS = { gate: [{ ride: 4, at: 0.5, side: 1, kind: 'oil', text: 'A lamp-key hangs in a window, left by the last lamplighter.' }] };
+for (const ch of CHAPTERS) ch.secrets = SECRETS[ch.id];

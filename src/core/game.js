@@ -20,7 +20,7 @@ import { mulberry32 } from './rng.js';
 import { floorAt, steer, isFree } from './layout.js';
 import { separate } from './separation.js';
 import { gradeStop } from './grade.js';
-import { makeEvent, updateEvent, shootEvent, blocksClear } from './events.js';
+import { makeEvent, updateEvent, shootEvent, blocksClear, fuelBlast } from './events.js';
 import { inView } from './threats.js';
 import { makeCountdown, startCountdown, tickCountdown, hitCountdown } from './countdown.js';
 import { wardOf, preyWorld, releasePrey, strikeWard } from './escort.js';
@@ -45,7 +45,7 @@ import {
   lightRadius,
 } from './player.js';
 import { makeWeather, updateWeather, lightningActive, isLit } from './light.js';
-import { spawnEnemy, updateEnemy, hitEnemy, burnEnemy } from './enemies.js';
+import { spawnEnemy, updateEnemy, hitEnemy, burnEnemy, isBusy } from './enemies.js';
 import { makeBoss, updateBoss, hitHeart, heartWorldPos } from './boss.js';
 import { makeSpit, makeDrop, updateProjectiles, shootProjectile } from './projectiles.js';
 import { makeDirector, startStop, updateDirector, onEnemyRemoved, stopCleared, stopTimedOut } from './waves.js';
@@ -93,7 +93,7 @@ const ESCORT_PTS = 500;
 /** Slow-motion factor while a stop-clear flourish plays. */
 const SLOWMO_FACTOR = 0.3;
 /** Seconds of 'clearing' after a stop is cleared / times out. */
-const CLEAR_TIME = 1.6;
+const CLEAR_TIME = 0.6;
 const CLEAR_TIME_TIMEOUT = 1.0;
 /** Slow-motion duration after a stop is cleared. */
 const CLEAR_SLOWMO = 0.6;
@@ -173,10 +173,12 @@ export function makeGame(level, seed = 1, oil = PLAYER.maxOil, opts = {}) {
     grades: [],
     stopStats: null,
     finds: 0,
-    findsTotal: level.stops.reduce((n, st) => n + (st.finds?.length || 0), 0),
+    findsTotal: level.stops.reduce((n, st) => n + (st.finds?.length || 0), 0) + (level.secrets?.length || 0),
     nextId: 1,
     boss: null,
     hard: !!opts.hard,
+    lamps: [...(opts.lamps || [])], // E4: chapters whose Lamplighter was saved (from the save)
+    lampKept: false, // E4: saved in this chapter
     easy: !!opts.easy && !opts.hard,
     phase: 'riding',
     clearT: 0,
@@ -203,8 +205,14 @@ function killKind(type, headshot) {
 /** Apply an enemy 'killed' event: score, oil drop, director bookkeeping. */
 function applyKill(s, ev, type) {
   s.score = onKill(s.score, s.t, killKind(type, ev.headshot));
-  const dropSize = Math.round(ev.drop * (s.level.dropScale ?? 1));
+  // F2: oil drops by need: the chance factor by oil band (above 60, 35 to 60, below 35); a factor over 1 makes the drop bigger instead
+  const bands = s.level.drops ?? [1, 1.2, 1.2];
+  const f = bands[s.player.oil > 60 ? 0 : s.player.oil >= 35 ? 1 : 2];
+  // P6: the first drop of a run is certain, so the lesson always happens
+  const dropSize = ev.drop > 0 && ((!s.dropped && bands[0] > 0) || s.rng() < f) ? Math.round(ev.drop * Math.max(1, f) * (s.level.dropScale ?? 1)) : 0;
   if (dropSize > 0) {
+    if (!s.dropped) s.hitstop = 1.2; // P6: everything holds still while the first drop hangs and glows
+    s.dropped = true;
     s.projectiles = s.projectiles.concat([
       makeDrop(s.nextId++, [ev.pos[0], ev.pos[1] + 1.0, ev.pos[2]], dropSize),
     ]);
@@ -233,6 +241,7 @@ function applyDamage(s, amount, id) {
 function escortSaved(s, id, events) {
   s.player = addOil(s.player, ESCORT_OIL);
   s.score = { ...s.score, score: s.score.score + ESCORT_PTS };
+  s.lampKept = true;
   events.push({ type: 'escortSaved', id });
 }
 
@@ -457,13 +466,19 @@ export function updateGame(g, dt, input) {
       if (s.runaway.state === 'run') crashRunaway(s, { type: 'crash', dmg: Math.min(s.runaway.dmg, Math.max(0, s.player.oil - RUNAWAY.floor)) }, events);
       s.runaway = null;
     }
+    for (const x of s.level.secrets || []) { // P9: live only while the cart passes its window
+      const open = s.rider.state === 'moving' && s.rider.u >= x.u0 && s.rider.u <= x.u1 && !s.runaway;
+      const has = s.projectiles.some((p) => p.id === x.id);
+      if (open && !has && !(s.secretsDone || []).includes(x.id)) s.projectiles = s.projectiles.concat([{ ...makeDrop(x.id, x.pos, 0, 'find'), find: x }]);
+      else if (!open && has) s.projectiles = s.projectiles.filter((p) => p.id !== x.id);
+    }
     const now = s.rider.u * s.rail.length;
     for (const d of s.level.beams || []) { // low timbers: duck, or take the knock
       const warn = d - s.rail.speed * 1.4;
       if (before < warn && now >= warn) events.push({ type: 'beamWarn' });
       if (before < d && now >= d) {
         if (s.player.duck >= 0.5) events.push({ type: 'beamDodged' });
-        else if (d !== s.level.beams[0] && applyDamage(s, 10, 'beam')) events.push({ type: 'beamHit' }, { type: 'playerHit', dmg: 10, by: 'beam' }); // the first one only shows itself
+        else if (applyDamage(s, 12, 'beam')) events.push({ type: 'beamHit' }, { type: 'playerHit', dmg: 12, by: 'beam' });
       }
     }
     if (s.rider.state === 'moving') startChase(s);
@@ -481,6 +496,7 @@ export function updateGame(g, dt, input) {
       s.phase = 'stop';
       s.pieces = (stop?.events || []).map(makeEvent);
       s.counts = [];
+      s.innocentShot = false;
       for (const d of stop?.countdowns || []) { const r = startCountdown({ ...makeCountdown(d), dmg: d.dmg || 0, reward: d.reward || 0 }); s.counts.push(r.countdown); events.push(...r.events); }
       s.stopStats = { index, t0: s.t, clock: (stop && stop.clock) || 60, shots: s.score.shots, hits: s.score.hits, damage: 0 };
       for (const x of stop?.finds || []) s.projectiles = s.projectiles.concat([{ ...makeDrop(x.id, x.pos, 0, 'find'), find: x }]);
@@ -511,6 +527,7 @@ export function updateGame(g, dt, input) {
       s.clearT = CLEAR_TIME;
       s.slowmo = CLEAR_SLOWMO;
       events.push({ type: 'stopClear', timeLeft: s.director.timeLeft });
+      if (s.level.stops?.[s.rider.stopIndex]?.keepLamp === 'clean' && !s.innocentShot) s.lampKept = true; // E4: chapel, none of the three shot
       const ward = wardOf(s.enemies); // still walking, but nothing left to stop him
       if (ward) { escortSaved(s, ward.id, events); removeEnemy(s, ward.id); }
       gradeEnd(s, events, false);
@@ -566,6 +583,10 @@ export function updateGame(g, dt, input) {
       steer: (pos, to, speed, dt) => steer(layout, pos, to, speed, dt),
       playerPos: pp,
       inView: (p) => inView(input && input.view, pp, p),
+      // P4: the picture minus 5 degrees at each edge; only when the caller gives a view (no view = no rule, as in the old tests)
+      slots: input && input.view ? { n: s.enemies.filter(isBusy).length } : null,
+      inFront: !(input && input.view) ? null : (p) => inView({ ...input.view, half: Math.max(0.05, input.view.half - 0.087) }, pp, p),
+      front: input && input.view ? input.view.fwd : null,
       isLit: (p) => isLit(p, litContext(s)),
       guttering: isGuttering(s.player),
       exposed: isExposed(s.player),
@@ -741,6 +762,7 @@ function shot(g, hit, aim) {
         removeEnemy(s, ev.id);
       } else if (ev.type === 'innocentHit') {
         s.score = onInnocent(s.score);
+        s.innocentShot = true; // E4
         s.player = { ...s.player, oil: Math.max(0, s.player.oil - INNOCENT_OIL) };
         removeEnemy(s, e.id);
       }
@@ -759,6 +781,7 @@ function shot(g, hit, aim) {
       }
       if (ev.type === 'find') {
         s.finds = (s.finds || 0) + 1;
+        s.secretsDone = [...(s.secretsDone || []), ev.id];
         s.score = onHit(onPickup(s.score));
         if (ev.reward === 'oil') s.player = addOil(s.player, FIND_OIL);
         else if (ev.reward === 'ammo') { s.player = { ...s.player, buck: (s.player.buck || 0) + FIND_SHELLS, weapon: 'scattergun' }; events.push({ type: 'shells' }); }
@@ -820,6 +843,7 @@ function shot(g, hit, aim) {
     if (!res.events.length) { s.score = onMiss(s.score); events.push({ type: 'miss' }); return { game: s, events }; }
     s.counts = s.counts.map((x) => (x.id === hit.id ? res.countdown : x));
     s.score = onHit(s.score);
+    if (res.events.some((e) => e.type === 'countSave') && c.kind === 'rescue') s.lampKept = true; // E4
     if (res.events.some((e) => e.type === 'countSave') && c.reward > 0) s.player = { ...s.player, oil: Math.min(100, s.player.oil + c.reward) };
     events.push(...res.events);
     return { game: s, events };
@@ -830,6 +854,9 @@ function shot(g, hit, aim) {
     const res = p ? shootEvent(p) : { events: [] };
     if (!res.events.length) { s.score = onMiss(s.score); events.push({ type: 'miss' }); return { game: s, events }; }
     s.pieces = s.pieces.map((x) => (x.id === hit.id ? res.event : x));
+    for (const burst of res.events.filter((e) => e.type === 'barrelBurst')) { // P4b: a burst fuel barrel takes its barricade with it
+      s.pieces = s.pieces.map((x) => { const b = fuelBlast(x, burst.id); res.events.push(...b.events); return b.event; });
+    }
     s.score = onHit(s.score);
     s.score = { ...s.score, score: s.score.score + PIECE_PTS };
     events.push(...res.events);

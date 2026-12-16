@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { applyGrime } from './grime.js';
 import { outlineHull } from './rim.js';
+import { ready } from './props.js';
 
 export function createSetPieces(scene) {
   const rockGeo = new THREE.DodecahedronGeometry(0.5, 1);
@@ -25,6 +26,7 @@ export function createSetPieces(scene) {
   const stone = applyGrime(new THREE.MeshStandardMaterial({ color: 0x8a7f72, roughness: 0.95 }), { kind: 'stone' });
   const wood = applyGrime(new THREE.MeshStandardMaterial({ color: 0x8a6a48, roughness: 0.9 }), { kind: 'timber' });
   const iron = new THREE.MeshStandardMaterial({ color: 0x8d8478, roughness: 0.6, metalness: 0.2 });
+  const barGeo = new THREE.CylinderGeometry(1.1, 1.3, 1.6, 7); // P4b: a heap of planks and a handcart (orientation-free)
   const lampGeo = new THREE.CylinderGeometry(0.22, 0.28, 0.68, 8);
   const glass = new THREE.MeshStandardMaterial({ color: 0x6a5230, emissive: 0xffa648, emissiveIntensity: 1.1, roughness: 0.4 });
   const discGeo = new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2);
@@ -41,8 +43,9 @@ export function createSetPieces(scene) {
     const rope = piece.kind === 'rope';
     const barrel = piece.kind === 'barrel';
     const lamp = piece.kind === 'lamp';
-    const geo = barrel ? barrelGeo : lamp ? lampGeo : rope ? loadGeo : rockGeo;
-    const body = new THREE.Mesh(geo, barrel ? red : lamp ? glass : rope ? wood : stone);
+    const bar = piece.kind === 'barricade';
+    const geo = bar ? barGeo : barrel ? barrelGeo : lamp ? lampGeo : rope ? loadGeo : rockGeo;
+    const body = new THREE.Mesh(geo, bar ? wood : barrel ? red : lamp ? glass : rope ? wood : stone);
     body.userData.hit = { kind: 'piece', id: piece.id };
     outlineHull(geo, body);
     let chain = null;
@@ -53,12 +56,14 @@ export function createSetPieces(scene) {
       for (const y of lamp ? [-0.34, 0.34] : [-0.3, 0.3]) { const h = new THREE.Mesh(hoopGeo, iron); h.position.y = y; if (lamp) h.scale.setScalar(0.75); h.userData.hit = body.userData.hit; hoops.add(h); }
       scene.add(hoops);
     }
+    const cart = bar && ready.get('handcart_barricade'); // the real model rides on the hit proxy, which stays invisible
+    if (cart) { body.material = body.material.clone(); body.material.visible = false; const m = cart.clone(true); m.position.y = -0.8; m.traverse((o) => { if (o.isMesh) o.userData.hit = body.userData.hit; }); body.add(m); }
     scene.add(body);
     return { body, chain, hoops };
   }
 
   // one of each, held hidden for main.js prewarm: compiling mid-ride froze the first rock for 170 ms
-  const warm = ['falling', 'rope', 'barrel', 'lamp'].flatMap((kind) => Object.values(make({ id: 'warm', kind })).filter(Boolean));
+  const warm = ['falling', 'rope', 'barrel', 'lamp', 'barricade'].flatMap((kind) => Object.values(make({ id: 'warm', kind })).filter(Boolean));
   warm.push(new THREE.Mesh(discGeo, glow));
   scene.add(warm[warm.length - 1]);
   for (const o of warm) { o.visible = false; o.position.set(0, -200, 0); }
@@ -68,7 +73,7 @@ export function createSetPieces(scene) {
     scene.remove(m.body);
     if (m.chain) scene.remove(m.chain);
     if (m.hoops) scene.remove(m.hoops);
-    for (const c of m.body.children) c.material.dispose(); // the outline's own material
+    for (const c of m.body.children) if (c.isMesh) c.material.dispose(); // the outline's own material
     live.delete(id);
   }
 
@@ -84,6 +89,7 @@ export function createSetPieces(scene) {
       m.body.position.set(e.pos[0] + shake, e.pos[1], e.pos[2]);
       if (e.kind === 'falling') { if (e.state === 'live') { m.body.rotation.x += dt * 4; m.body.rotation.z += dt * 2.5; } }
       else if (e.kind === 'rope' || e.kind === 'lamp') m.body.rotation.z = 0.05 * Math.sin(clock * 1.7);
+      if (e.kind === 'barricade') m.body.scale.y = 0.35 + 0.65 * Math.max(0, e.hp) / 8; // a plank off per shot
       m.hoops?.position.copy(m.body.position);
       if (m.chain) {
         m.chain.position.set(e.from[0], e.from[1] + 0.4, e.from[2]);
@@ -131,7 +137,7 @@ export function createSetPieces(scene) {
   function dispose() {
     for (const id of [...live.keys()]) remove(id);
     for (const id of [...pools.keys()]) removePool(id);
-    for (const o of warm) { scene.remove(o); for (const c of o.children) c.material.dispose(); }
+    for (const o of warm) { scene.remove(o); for (const c of o.children) c.material?.dispose(); }
     for (const x of [rockGeo, loadGeo, chainGeo, barrelGeo, lampGeo, discGeo, hoopGeo, glass, glow, red, stone, wood, iron]) x.dispose();
   }
 

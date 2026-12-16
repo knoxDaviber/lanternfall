@@ -20,16 +20,18 @@ export function updateSprinter(e, dt, world) {
   } else if (n.state === 'shriek') {
     if (t >= SPRINTER.shriek) { to('run'); n.hidden = false; events.push({ type: 'sprinterShow', id: n.id, pos: cp(n.pos) }); }
   } else if (n.state === 'run') {
-    const dx = pp[0] - n.pos[0], dz = pp[2] - n.pos[2], d = Math.hypot(dx, dz);
+    // P4: out of the picture it runs round to the front before it may leap (world.inFront is set when the caller gives a view)
+    const blind = world.inFront && !world.inFront(n.pos), goal = blind ? [pp[0] + world.front[0] * SPRINTER.leapRange, pp[1], pp[2] + world.front[2] * SPRINTER.leapRange] : pp;
+    const dx = goal[0] - n.pos[0], dz = goal[2] - n.pos[2], d = Math.hypot(dx, dz), dp = Math.hypot(pp[0] - n.pos[0], pp[2] - n.pos[2]);
     if (d > 1e-6) { n.pos[0] += (dx / d) * SPRINTER.speed * dt; n.pos[2] += (dz / d) * SPRINTER.speed * dt; }
     n.pos[0] += Math.sin(t * 7) * 2.5 * dt;
-    if (d <= SPRINTER.leapRange) { to('leap'); n.from = cp(n.pos); events.push({ type: 'leap', id: n.id, pos: cp(n.pos) }); }
+    if (!blind && dp <= SPRINTER.leapRange) { to('leap'); n.from = cp(n.pos); events.push({ type: 'leap', id: n.id, pos: cp(n.pos) }); }
   } else if (n.state === 'leap') {
     const u = Math.min(1, t / SPRINTER.leapTime), f = n.from || n.pos;
     n.pos = [f[0] + (pp[0] - f[0]) * u, f[1] + Math.sin(u * Math.PI) * 0.6, f[2] + (pp[2] - f[2]) * u];
     if (t >= SPRINTER.leapTime) { events.push({ type: 'claw', id: n.id, dmg: SPRINTER.dmg, pos: cp(n.pos) }); to('recover'); }
   } else if (n.state === 'recover') {
-    if (t >= SPRINTER.recover) { to('leap'); n.from = cp(n.pos); events.push({ type: 'leap', id: n.id, pos: cp(n.pos) }); }
+    if (t >= SPRINTER.recover) { if (world.inFront && !world.inFront(n.pos)) { to('run'); return { enemy: n, events }; } to('leap'); n.from = cp(n.pos); events.push({ type: 'leap', id: n.id, pos: cp(n.pos) }); }
   } else if (n.state === 'stagger') {
     if (t >= SPRINTER.stagger) to('run');
   }

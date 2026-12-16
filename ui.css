@@ -863,3 +863,8 @@
 
 /* menus use an arrow, not the body crosshair */
 .lf-scr-layer--on { cursor: default; }
+
+/* P3: "Lighting the lamp" while the chapter builds; the flame moves by transform only, so it runs while the main thread is busy */
+.lf-scr-wait { opacity: .7; pointer-events: none; cursor: default; }
+.lf-scr-wait::before { content: ''; display: inline-block; width: .5em; height: .8em; margin-right: .6em; border-radius: 50% 50% 50% 50% / 70% 70% 30% 30%; background: #ffb865; animation: lf-flame 1.1s ease-in-out infinite alternate; }
+@keyframes lf-flame { from { transform: scale(1, .85) translateX(-1px); } to { transform: scale(.85, 1.1) translateX(1px); } }
