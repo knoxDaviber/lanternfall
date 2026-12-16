@@ -14,7 +14,7 @@ function addSpawn(ch, stop, spawn) {
   const st = stops[stop < 0 ? stops.length + stop : stop];
   if (st && !st.boss) st.spawns = [...st.spawns, spawn];
 }
-addSpawn(ch1, -1, { type: 'foreman', at: [1.5, 0, 22], delay: 6 });
+addSpawn(ch1, -1, { type: 'foreman', at: [1.5, 0, 22], delay: 14 });
 addSpawn(pithead, -1, { type: 'foreman', at: [-2, 0, 22], delay: 4 });
 addSpawn(ch3, 5, { type: 'foreman', at: [0, 0, 18], delay: 8 });
 addSpawn(ch3, -1, { type: 'foreman', at: [3, 0, 22], delay: 20 });
@@ -43,7 +43,7 @@ const BEHIND = (n, extra = []) => ({
     ...extra,
   ],
 });
-insertStop(ch1, 9, 16, BEHIND(5, [{ type: 'lurker', at: [3, 0, -10], delay: 6 }]));
+insertStop(ch1, 9, 16, { ...BEHIND(2, [{ type: 'lurker', at: [3, 0, -10], delay: 6 }]), frame: 'back', intent: '2 Hollows and 1 Lurker have followed you' });
 insertStop(ch2, 6, 18, BEHIND(4, [{ type: 'lurker', at: [0, 4, -8], delay: 6 }]));
 insertStop(galleries, 8, 18, BEHIND(7, [{ type: 'wailer', at: [0, -0.5, -22], delay: 3 }]));
 insertStop(ch4, 7, 22, BEHIND(8, [{ type: 'foreman', at: [0, 0, -26], delay: 8 }]));
@@ -73,7 +73,7 @@ function addGrab(ch, stop, side, delay) {
   const r = side < 0 ? -0.8 : 1.25, a = side < 0 ? 2.7 : 2.1; // further in on the left, clear of the lantern
   st.spawns.push({ type: 'grabber', at: [r * Math.cos(yaw) + a * Math.sin(yaw), -0.2, a * Math.cos(yaw) - r * Math.sin(yaw)], delay });
 }
-addGrab(ch1, 9, 1, 2);
+addGrab(ch1, 8, 1, 12);
 addGrab(pithead, 3, -1, 6);
 addGrab(pithead, 8, 1, 8);
 addGrab(ch2, 4, 1, 4);

@@ -232,7 +232,7 @@ export function animateSkinned(a, enemy, dt) {
     A.mouth.material.opacity = w * (0.45 + 0.15 * Math.sin(w * 40));
     A.mouth.scale.setScalar(0.05 + 0.13 * w * w);
   }
-  if (A.hold <= 0 && enemy.type === 'moth') play(A, 'flutter', 0.1); // a moth never walks: wings always beating
+  if (A.hold <= 0 && (enemy.type === 'moth' || enemy.type === 'snuffer')) play(A, 'flutter', 0.1); // a moth never walks: wings always beating
   else if (A.hold <= 0) {
     if (st === 'inhale' && A.act.inhale) { // scrubbed by the wind-up, so a slower unseen one stays in step
       play(A, 'inhale', 0.25);

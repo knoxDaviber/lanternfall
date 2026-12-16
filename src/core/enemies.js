@@ -6,6 +6,8 @@
 
 import { add, sub, scale, norm, len, dist } from './vec.js';
 import { updateDuel, hitDuel } from './quickdraw.js';
+import { updateSprinter, hitSprinter } from './sprinter.js';
+import { updateSnuffer, hitSnuffer } from './snuffer.js';
 
 /** Time a non-lethal hit staggers an enemy for (spec: 0.3 s). */
 const STAGGER_TIME = 0.3;
@@ -45,6 +47,8 @@ export const ENEMY_TYPES = {
   // claude: the Foreman carries a lit lamp (a lit zone that slows nearby hollows); shoot the lamp and he rushes.
   // claude: the Shade: moves only in the dark, freezes in light, and can only be hurt while lit.
   shade: { hp: 3, speed: 3.2, reach: 1.5, windup: 0.5, recover: 0.8, dmg: 10, drop: 0.6, dropSize: 15 },
+  sprinter: { hp: 2, dmg: 12, drop: 0.5, dropSize: 10 }, // sprinter.js
+  snuffer: { hp: 1, drop: 0.6, dropSize: 12 }, // snuffer.js
   foreman: { hp: 10, speed: 0.9, reach: 1.9, windup: 0.8, recover: 1.0, dmg: 18, drop: 1, dropSize: 40, lampRadius: 5 },
 };
 
@@ -148,6 +152,8 @@ export function spawnEnemy(id, type, def) {
 export function updateEnemy(e, dt, world) {
   if (!e || !e.alive) return { enemy: e, events: [] };
 
+  if (e.type === 'sprinter') return updateSprinter(e, dt, world || {});
+  if (e.type === 'snuffer') return updateSnuffer(e, dt, world || {});
   if (e.type === 'duelist') {
     const r = updateDuel(e, dt, world || {});
     return { enemy: { ...r.enemy, lit: !!world?.isLit?.(r.enemy.pos) }, events: r.events };
@@ -389,6 +395,8 @@ export function hitEnemy(e, zone, rng) {
   }
 
   if (e.type === 'duelist') return hitDuel(e, zone);
+  if (e.type === 'sprinter') return hitSprinter(e, zone);
+  if (e.type === 'snuffer') return hitSnuffer(e, zone);
 
   if (e.type === 'foreman' && zone === 'lamp') {
     if (e.lampBroken) return { enemy: e, events: [] };
@@ -425,6 +433,8 @@ export function hitEnemy(e, zone, rng) {
 export function burnEnemy(e, playerPos) {
   if (!e || !e.alive) return { enemy: e, events: [] };
   if (e.type === 'lamplighter') return { enemy: e, events: [] };
+  if (e.type === 'snuffer') return hitSnuffer(e, 'body'); // light kills it
+  if (e.type === 'sprinter' && e.hidden) return { enemy: e, events: [] };
   if (e.type === 'duelist') return hitDuel(e, 'body'); // a flare before the bell is a foul too
 
   const def = typeDef(e.type);

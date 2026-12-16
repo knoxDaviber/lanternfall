@@ -10,7 +10,7 @@ export function createShooter(ctx) {
   const raycaster = new THREE.Raycaster();
   raycaster.far = 80;
 
-  const pickTargets = () => [...ctx.run.world.occluders, ...ctx.run.actors.pickables(), ...ctx.run.fx.pickables(), ...ctx.run.bossView.pickables(), ...ctx.run.setPieces.pickables()];
+  const pickTargets = () => [...ctx.run.world.occluders, ...ctx.run.actors.pickables(), ...ctx.run.fx.pickables(), ...ctx.run.bossView.pickables(), ...ctx.run.setPieces.pickables(), ...(ctx.run.ring ? [ctx.run.ring.ball] : [])];
 
   // What the player sees counts, not only the hit proxies: an enemy's visible meshes are shootable too
   // (playtest: whole Hollows shot without a hit). Proxies still decide the zone, so a ray through the
@@ -134,7 +134,7 @@ export function createShooter(ctx) {
     fb.marker(kind);
     if (note) fb.note(note.text, note.kind);
     for (const n of numbers) if (n.point) fb.damageNumber(...screenAt(n.point), n.dmg, n.head);
-    ctx.run.punch = events.some((e) => e.buck) ? 1.6 : 1; // camera recoil, harder for buckshot
+    ctx.run.punch = events.some((e) => e.buck) ? 1.6 : events.some((e) => e.lever) ? 1.3 : 1; // camera recoil, harder for buckshot
     if (r.text) fb.say(r.text, '#e8dfce', r.kind === 'bad' || r.kind === 'blocked' ? 1700 : 800);
     const sound = { hit: 'hit', kill: 'killConfirm', head: 'headshotDing', blocked: 'blocked', miss: struckSomething ? 'wallHit' : 'whizz' }[kind];
     if (sound) audio.play(events.some((e) => e.type === 'passThrough') ? 'noEffect' : sound);
@@ -147,10 +147,11 @@ export function createShooter(ctx) {
     const p = ctx.run.game.player;
     if (p.duck > 0 || input.duckKey || input.duckMouse) return refuse(p.duck > 0.5 ? 'Stand up to fire' : '');
     if (p.cooldown > 0 && p.ammo > 0) { api.queued = true; return; }
-    if (p.ammo === 0 && !(p.buck > 0)) return refuse('Empty. Hold Space to reload', 'dryFire');
-    if ((ctx.run.game.player.buck || 0) > 0) return shootSpread();
+    if (p.ammo === 0 && !(p.buck > 0) && !(p.lever > 0)) return refuse('Empty. Hold Space to reload', 'dryFire');
+    const w = p.weapon || 'revolver';
+    if (w === 'scattergun' && p.buck > 0) return shootSpread();
     const { hit, point, normal, aim, behind } = pick();
-    const r = G.fire(ctx.run.game, hit, aim);
+    const r = w === 'lever' && p.lever > 0 ? G.fireLever(ctx.run.game, hit, aim) : G.fire(ctx.run.game, hit, aim);
     ctx.run.game = r.game;
     if (r.events.some(e => e.type === 'shot') && point) {
       ctx.run.fx.impact(point, normal, hit ? hit.kind : 'wall', hit?.zone);

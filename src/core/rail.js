@@ -97,6 +97,7 @@ export function makeRail(points, stops, speed) {
     ? stops.map((s) => ({
         u: clamp01(Number(s.u) || 0),
         lookAt: s && s.lookAt ? v3(s.lookAt) : [0, 0, 0],
+        ...(s && s.fov ? { fov: s.fov } : {}),
       }))
     : [];
 

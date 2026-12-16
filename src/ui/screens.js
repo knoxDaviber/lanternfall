@@ -111,12 +111,12 @@ function oilText(game) {
   return Math.max(0, Math.round(player.oil)) + ' oz';
 }
 
-function rankFor(score) {
-  const value = Number(score && score.score) || 0;
-  for (const tier of RANK_TIERS) {
-    if (value >= tier.min * RANK_SCALE) return tier.letter;
-  }
-  return 'D';
+const LETTERS = ['S', 'A', 'B', 'C', 'D'];
+export function rankFor(score, continues = 0) {
+  const value = Number(typeof score === 'number' ? score : score && score.score) || 0;
+  let i = RANK_TIERS.findIndex((t) => value >= t.min * RANK_SCALE);
+  if (i < 0) i = LETTERS.length - 1;
+  return LETTERS[Math.min(LETTERS.length - 1, i + continues)]; // each continue costs one letter
 }
 
 /* --- factory ------------------------------------------------------------- */
@@ -501,13 +501,14 @@ export function createScreens(root, handlers) {
       ledger.appendChild(ledgerRow('Hollows put down', String(score.kills || 0)));
       ledger.appendChild(ledgerRow('Oil left', oilText(game)));
       ledger.appendChild(ledgerRow('Best run without a miss', String(score.bestStreak || 0)));
+      if (game?.continues) ledger.appendChild(ledgerRow('Continues', String(game.continues)));
       if (game?.findsTotal) ledger.appendChild(ledgerRow('Finds', `${game.finds}/${game.findsTotal}`));
       if (game?.grades?.length) ledger.appendChild(ledgerRow('Stops', game.grades.join(' ')));
       page.appendChild(ledger);
 
       const rankWrap = el('div', 'lf-scr-rank-wrap');
       rankWrap.appendChild(el('span', 'lf-scr-rank-label', 'Rank'));
-      rankWrap.appendChild(el('span', 'lf-scr-rank', rankFor(score)));
+      rankWrap.appendChild(el('span', 'lf-scr-rank', rankFor(score, game?.continues || 0)));
       page.appendChild(rankWrap);
 
       if (!hasNext) {

@@ -653,6 +653,20 @@ export function createAudio() {
     }
   }
 
+  // countdown ring (core/countdown.js): a clock tick that quickens, a bright chime on save, a low drop on fail
+  function countTick(ev) {
+    const hi = 1 - Math.min(1, ev && ev.frac != null ? ev.frac : 1);
+    tone({ t0: ctx.currentTime, dur: 0.06, type: 'square', f0: 900 + 500 * hi, f1: 700 + 400 * hi, gain: 0.05, a: 0.002, wet: 0.1 });
+  }
+  function countSave() {
+    const t = ctx.currentTime;
+    tone({ t0: t, dur: 0.5, type: 'sine', f0: 660, f1: 660, gain: 0.1, a: 0.01, wet: 0.4 });
+    tone({ t0: t + 0.1, dur: 0.6, type: 'sine', f0: 990, f1: 990, gain: 0.1, a: 0.01, wet: 0.4 });
+  }
+  function countFail() {
+    tone({ t0: ctx.currentTime, dur: 0.9, type: 'sawtooth', f0: 180, f1: 60, gain: 0.12, a: 0.01, wet: 0.3, filter: { type: 'lowpass', freq: 600, q: 0.7 } });
+  }
+
   function innocentHit() {
     const t = ctx.currentTime;
     tone({
@@ -697,11 +711,12 @@ export function createAudio() {
     shutter: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.12, a: 0.005, type: 'bandpass', freq: 1800, q: 3, gain: 0.25 }); },
     freezeHiss: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.4, a: 0.02, type: 'highpass', freq: 3500, q: 0.7, gain: 0.2 }); },
     buckBoom: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.25, a: 0.001, type: 'lowpass', freq: 500, freqTo: 80, q: 1, gain: 0.7, wet: 0.3 }); },
+    leverCock: () => { click(1400, 0.5); blip(300, 180, 0.12, 0.3); setTimeout(() => click(2000, 0.45), 110); },
     uiClick: () => { click(2600, 0.3); blip(520, 390, 0.08, 0.05); },
   };
 
   const silent = () => {}; // sample-only sounds
-  const ONE_SHOTS = { sear, unsear, rush, threat, duelBell, duelStill: silent, duelFoul: silent, duelWon: silent, escortStart: silent, escortLost: silent, escortSaved: silent, grab: silent, cue: silent, ropeCut: silent, crush: silent, setFail: silent, setSuccess: silent, find: silent, stopGrade: silent, comboStep: silent, comboBroken: silent,
+  const ONE_SHOTS = { countTick, countSave, countFail, countStart: silent, countHit: silent, sear, unsear, rush, threat, duelBell, duelStill: silent, duelFoul: silent, duelWon: silent, escortStart: silent, escortLost: silent, escortSaved: silent, grab: silent, cue: silent, ropeCut: silent, crush: silent, setFail: silent, setSuccess: silent, find: silent, stopGrade: silent, comboStep: silent, comboBroken: silent,
     ...feedback,
     shot,
     dryFire,

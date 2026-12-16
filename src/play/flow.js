@@ -1,4 +1,5 @@
 // Screen and pointer-lock flow: pause state, the virtual cursor, and the input listeners.
+import * as G from '../core/game.js';
 import { PLAYER, canFlare } from '../core/player.js';
 import { moveAim } from '../ui/settings.js';
 
@@ -57,6 +58,12 @@ export function createFlow(ctx) {
   addEventListener('keydown', (e) => {
     if (e.code === 'Space') { input.duckKey = true; e.preventDefault(); }
     if (e.code === 'KeyE') input.shut = true;
+    if (ctx.run && !paused && !e.repeat && (e.code === 'Tab' || e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3')) {
+      e.preventDefault();
+      const g = ctx.run.game, name = ['revolver', 'scattergun', 'lever'][+e.code.slice(-1) - 1];
+      const r = e.code === 'Tab' ? G.cycleWeapon(g) : G.setWeapon(g, name);
+      if (r !== g) { ctx.run.game = r; audio.play('reload'); } else if (g.player.duck < 0.5) refuse('Duck to change weapon');
+    }
     if ((e.code === 'KeyQ' || e.code === 'KeyF') && !e.repeat) wantFlare();
     if ((e.code === 'Escape' || e.code === 'KeyP') && ctx.run && !ctx.loading && ctx.run.game.phase !== 'dead' && ctx.run.game.phase !== 'complete') {
       setPaused(!paused);

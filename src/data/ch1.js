@@ -41,9 +41,10 @@ export default {
       len: 26, turn: 0, climb: 0,
       stop: {
         clock: 40,
+        frame: 'front', intent: 'learn to aim: one slow Hollow',
         look: [0, 1.6, 14],
         spawns: [
-          { type: 'hollow', at: [0, 0, 20], delay: 0, count: 3, stagger: 1.5, spread: [2, 0, 0] },
+          { type: 'hollow', at: [0, 0, 20], delay: 0, count: 1 },
         ],
       },
     },
@@ -54,11 +55,12 @@ export default {
       len: 22, turn: -12, climb: 0.5,
       stop: {
         clock: 42,
+        frame: 'front', intent: 'learn the ring: shoot the sign before it drops (safe the first time)',
         look: [2, 1.6, 12],
         braziers: [{ id: 'g2a', at: [5.5, 0, 8], radius: 5 }],
         spawns: [
-          { type: 'hollow', door: -1, at: [0, 0, 11], delay: 2, count: 2, stagger: 1.2 },
-          { type: 'hollow', door: 1, at: [0, 0, 13], delay: 3.5, count: 2, stagger: 1.2 },
+          { type: 'hollow', door: -1, at: [0, 0, 11], delay: 6, count: 1 },
+          { type: 'hollow', door: 1, at: [0, 0, 13], delay: 7.5, count: 1 },
         ],
       },
     },
@@ -69,11 +71,11 @@ export default {
       len: 24, turn: 14, climb: -0.5,
       stop: {
         clock: 38,
-        look: [0, 1.6, 16],
+        frame: 'far', intent: 'pick them off small and far as they cross the one pool of light',
+        look: [0, 1.6, 22],
         blockers: [[-2.2, 8], [2.4, 11]], // crates: the dead walk round them
         spawns: [
-          { type: 'hollow', at: [-2, 0, 14], delay: 0, count: 3, stagger: 0.8, spread: [2.5, 0, 0] },
-          { type: 'hollow', at: [3, 0, 20], delay: 2.5, count: 3, stagger: 0.8, spread: [2.5, 0, 0] },
+          { type: 'hollow', at: [-2, 0, 22], delay: 0, count: 3, stagger: 2.5, spread: [2.5, 0, 0] },
         ],
       },
     },
@@ -84,7 +86,9 @@ export default {
       len: 20, turn: 0, climb: 0,
       stop: {
         clock: 40,
+        frame: 'side', intent: 'save the dragged Lamplighter before the dark doorway (ring, 6 s)',
         look: [0, 1.8, 12],
+        countdowns: [{ kind: 'rescue', time: 6, hits: 2, at: [2, 1.4, 11], dmg: 0, reward: 15 }],
         spawns: [
           {
             type: 'lamplighter',
@@ -92,7 +96,7 @@ export default {
             delay: 1.5,
             path: [[-8, 0, 11], [-2, 0, 10.5], [4, 0, 11], [8.5, 0, 12]],
           },
-          { type: 'hollow', at: [0, 0, 18], delay: 4, count: 3, stagger: 1.2, spread: [3, 0, 0] },
+          { type: 'hollow', at: [0, 0, 18], delay: 4, count: 1 },
         ],
       },
     },
@@ -109,10 +113,11 @@ export default {
       len: 26, turn: 22, climb: 1,
       stop: {
         clock: 30,
+        frame: 'up', intent: '2 Lurkers come down the house fronts',
         look: [0, 2.4, 10],
         spawns: [
-          { type: 'lurker', at: [-4, 3.2, 6], delay: 0, count: 2, stagger: 0.7, spread: [1.5, 0, 0] },
-          { type: 'lurker', at: [4.5, 3.8, 8.5], delay: 1.5, count: 2, stagger: 0.7, spread: [-1.5, 0, 0] },
+          { type: 'lurker', at: [-4, 3.2, 6], delay: 0, count: 1 },
+          { type: 'lurker', at: [4.5, 3.8, 8.5], delay: 1.5, count: 1 },
         ],
       },
     },
@@ -123,10 +128,11 @@ export default {
       len: 30, turn: -18, climb: -1.5,
       stop: {
         clock: 36,
+        frame: 'up', intent: 'learn to duck: 1 Wailer, then a Hollow from a side door while you are down',
         look: [-3, 2, 18],
         spawns: [
           { type: 'wailer', at: [-5, 1.5, 18], delay: 0 },
-          { type: 'hollow', at: [0, 0, 15], delay: 1, count: 4, stagger: 0.9, spread: [3, 0, 0] },
+          { type: 'hollow', door: 1, at: [0, 0, 6], delay: 5, count: 1 },
         ],
       },
     },
@@ -137,125 +143,102 @@ export default {
       len: 24, turn: 10, climb: 0.5,
       stop: {
         clock: 34,
+        frame: 'front', intent: 'one shot drops the lamp on 4 Hollows',
         look: [0, 2.2, 10],
         spawns: [
-          { type: 'moth', at: [0, 2.6, 12], delay: 0, count: 8, stagger: 0.6, spread: [3, 0.8, 0] },
-          { type: 'hollow', at: [-1, 0, 17], delay: 2, count: 3, stagger: 1.1, spread: [2.5, 0, 0] },
+          { type: 'hollow', at: [0, 0, 12], delay: 0, count: 4, stagger: 0.3, spread: [1.6, 0, 0] },
         ],
       },
     },
 
-    // ── 8. The quiet street: one ghost, two braziers, and the ambush ──────────
-    // Deliberate lull. At 12 s, Hollows come from BEHIND the sides (right ±7,
-    // ahead 2–4) — the pop-up lesson, without a clock punishing you for it.
-    {
-      len: 28, turn: -25, climb: 2,
-      stop: {
-        clock: 45,
-        look: [0, 1.6, 14],
-        braziers: [
-          { id: 'g8a', at: [-6, 0, 6], radius: 5.5 },
-          { id: 'g8b', at: [6.5, 0, 11], radius: 4.5 },
-        ],
-        spawns: [
-          {
-            type: 'lamplighter',
-            at: [8, 0, 13],
-            delay: 2,
-            path: [[8, 0, 13], [2, 0, 12.5], [-4, 0, 13], [-8.5, 0, 14]],
-          },
-          { type: 'hollow', at: [0, 0, 19], delay: 5, count: 2, stagger: 1.5, spread: [3, 0, 0] },
-          { type: 'hollow', at: [-7, 0, 3], delay: 12, count: 2, stagger: 0.8, spread: [0, 0, -1.5] },
-          { type: 'hollow', at: [7, 0, 4], delay: 13.5, count: 1, stagger: 0 },
-        ],
-      },
-    },
-
-    // ── 9. Market row: Hollows + a Wailer on the awning + two Lurkers ─────────
+    // ── 9. (sheet 8) Small square, handcart barricade: hold out while they clear it ──
+    // chapters.js adds the barrel here and the grabber arrives last.
     {
       len: 22, turn: 12, climb: -1,
       stop: {
-        clock: 34,
-        look: [0, 1.8, 14],
+        clock: 35,
+        frame: 'mob', intent: 'hold out 35 s: Hollows from both sides in threes, one barrel, grabber last',
+        look: [0, 1.2, 8],
         spawns: [
-          { type: 'hollow', at: [0, 0, 16], delay: 0, count: 6, stagger: 0.7, spread: [3.5, 0, 0] },
-          { type: 'wailer', at: [6, 1, 20], delay: 1.5 },
-          { type: 'lurker', at: [-5, 3.5, 7], delay: 3, count: 2, stagger: 0.6, spread: [1.5, 0, 0] },
+          { type: 'hollow', door: -1, at: [0, 0, 8], delay: 0, count: 3, stagger: 0.8 },
+          { type: 'hollow', door: 1, at: [0, 0, 9], delay: 10, count: 3, stagger: 0.8 },
+          { type: 'hollow', door: -1, at: [0, 0, 8], delay: 20, count: 3, stagger: 0.8 },
         ],
       },
     },
 
-    // ── 10. The long bend: a rush down the hill, two braziers to keep lit ─────
-    // 8 Hollows in a fast staggered line — the combo stop. Braziers give safe light.
+    // ── 10. (sheet 9) The laid table: nothing attacks for 15 s; a find here ──
+    {
+      len: 20, turn: 0, climb: 0,
+      stop: {
+        clock: 20,
+        frame: 'side', intent: 'nothing attacks for 15 s',
+        look: [-10, 1.5, 4],
+        spawns: [
+          { type: 'hollow', at: [0, 0, 32], delay: 0, count: 1 },
+        ],
+      },
+    },
+
+    // ── 11. (sheet 10) The line climbs; Hollows come up the slope below ──
     {
       len: 32, turn: -30, climb: 1.5,
       stop: {
-        clock: 32,
-        look: [0, 1.6, 16],
+        clock: 36,
+        frame: 'down', intent: 'Hollows come up the slope below you, 1 Wailer far off',
+        look: [0, -3, 8],
         braziers: [
           { id: 'g10a', at: [-6.5, 0, 9], radius: 6 },
-          { id: 'g10b', at: [5, 0, 14], radius: 4.5 },
         ],
         spawns: [
-          { type: 'hollow', at: [0, 0, 22], delay: 0, count: 5, stagger: 0.5, spread: [4, 0, 0] },
-          { type: 'hollow', at: [-2, 0, 14], delay: 3, count: 3, stagger: 0.5, spread: [3, 0, 0] },
-          { type: 'wailer', at: [-7, 2, 17], delay: 2 },
+          { type: 'hollow', at: [0, 0, 18], delay: 0, count: 5, stagger: 1.2, spread: [4, 0, 0] },
+          { type: 'wailer', at: [-7, 2, 26], delay: 6 },
         ],
       },
     },
 
-    // ── 11. The wells: Lurkers everywhere, Hollows closing behind ─────────────
+    // ── 12. (sheet 11) Narrow lane, washing lines: 2 Lurkers, then a chimney falls (chapters.js) ──
     {
       len: 26, turn: 16, climb: -2,
       stop: {
-        clock: 30,
+        clock: 32,
+        frame: 'up', intent: '2 Lurkers, then a chimney falls',
         look: [0, 2.2, 12],
         spawns: [
-          { type: 'lurker', at: [-4.5, 3, 5], delay: 0, count: 3, stagger: 0.5, spread: [1.5, 0, 1] },
-          { type: 'lurker', at: [5, 4, 8], delay: 1.5, count: 2, stagger: 0.5, spread: [-1.5, 0, 1] },
-          { type: 'hollow', at: [0, 0, 18], delay: 2.5, count: 6, stagger: 0.6, spread: [3.5, 0, 0] },
+          { type: 'lurker', at: [-4.5, 3, 5], delay: 0, count: 1 },
+          { type: 'lurker', at: [5, 4, 8], delay: 1.5, count: 1 },
+          { type: 'hollow', at: [0, 0, 18], delay: 6, count: 2, stagger: 1.5, spread: [3, 0, 0] },
         ],
       },
     },
 
-    // ── 12. The last houses: rush + Lurkers, braziers guttering out ───────────
+    // ── 13. (sheet 12) Every lamp is out; one Hollow a long way off, walking: let it come ──
     {
       len: 34, turn: -10, climb: 0.5,
       stop: {
         clock: 30,
-        look: [0, 1.8, 15],
-        braziers: [
-          { id: 'g12a', at: [6, 0, 7], radius: 4 },
-          { id: 'g12b', at: [-5.5, 0, 12], radius: 5 },
-        ],
+        frame: 'far', intent: 'one Hollow a long way off, walking: let it come',
+        look: [0, 1.5, 22],
         spawns: [
-          { type: 'hollow', at: [-1, 0, 20], delay: 0, count: 5, stagger: 0.5, spread: [3.5, 0, 0] },
-          { type: 'hollow', at: [2, 0, 13], delay: 2.5, count: 3, stagger: 0.5, spread: [3, 0, 0] },
-          { type: 'lurker', at: [0, 4, 6], delay: 4, count: 3, stagger: 0.6, spread: [2, 0, 1] },
+          { type: 'hollow', at: [0, 0, 34], delay: 0, count: 1 },
         ],
       },
     },
 
-    // ── 13. Church square: the finale, three waves ────────────────────────────
-    // Wave 1 (0 s) Hollows + a Wailer on the steps; wave 2 (12 s) Hollows + Lurkers
-    // from the square's eaves; wave 3 (24 s) the full rush, moths and a second
-    // Wailer. Long clock (50) because it is meant to be survived, not raced.
+    // ── 14. (sheet 13) The inner gate: three pulls on a rusted lever (ring, one jam) while waves come ──
+    // The Foreman walks in at 14 s (about the second pull).
     {
       len: 30, turn: 20, climb: 1,
       stop: {
         clock: 50,
+        frame: 'mob', intent: 'shoot the lever three times (ring, 12 s, one jam) while waves come from both sides',
         look: [0, 3, 18],
+        countdowns: [{ kind: 'lever', time: 12, hits: 3, jamAfter: 1, jamTime: 1.2, at: [0, 2.2, 16], dmg: 15 }],
         spawns: [
-          // wave 1
-          { type: 'hollow', at: [0, 0, 18], delay: 0, count: 6, stagger: 0.7, spread: [4, 0, 0] },
-          { type: 'wailer', at: [-6, 1.5, 20], delay: 1 },
-          // wave 2
-          { type: 'hollow', at: [-2, 0, 15], delay: 12, count: 6, stagger: 0.5, spread: [3.5, 0, 0] },
-          { type: 'lurker', at: [5, 3.5, 7], delay: 12.5, count: 3, stagger: 0.5, spread: [-1.5, 0, 1] },
-          // wave 3
-          { type: 'hollow', at: [0, 0, 22], delay: 24, count: 8, stagger: 0.4, spread: [4.5, 0, 0] },
-          { type: 'moth', at: [0, 3, 10], delay: 25, count: 4, stagger: 0.5, spread: [3, 0.5, 0] },
-          { type: 'wailer', at: [7, 2, 19], delay: 26 },
+          { type: 'hollow', door: -1, at: [0, 0, 10], delay: 0, count: 3, stagger: 0.8 },
+          { type: 'hollow', door: 1, at: [0, 0, 11], delay: 6, count: 3, stagger: 0.8 },
+          { type: 'hollow', door: -1, at: [0, 0, 10], delay: 18, count: 4, stagger: 0.6 },
+          { type: 'lurker', at: [4, 3.5, 7], delay: 22, count: 2, stagger: 0.8 },
         ],
       },
     },

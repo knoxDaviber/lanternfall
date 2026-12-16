@@ -252,7 +252,7 @@ export function animateShade(a, enemy, dt) {
   // caught: a crackling ember edge says "held, and now it can be hurt"
   const crackle = lit * (1 + 0.35 * Math.sin(t * 31 + phase) * Math.sin(t * 13));
   // unlit: a cold soot-grey edge keeps the column readable against black at 8-20 m; lit: the ember edge
-  anim.rim[0] = 0.3 * unlit + 1.15 * crackle; anim.rim[1] = 0.32 * unlit + 0.38 * crackle; anim.rim[2] = 0.36 * unlit + 0.07 * crackle;
+  anim.rim[0] = 0.5 * unlit + 1.15 * crackle; anim.rim[1] = 0.55 * unlit + 0.38 * crackle; anim.rim[2] = 0.65 * unlit + 0.07 * crackle;
 
   // --- skirt rings: same colour, opacity scaled by the lit blend ---
   for (let i = 0; i < anim.skirts.length; i++) {

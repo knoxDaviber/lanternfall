@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import * as G from './core/game.js';
 import { threats } from './core/threats.js';
+import { makeMoments, feedMoments } from './core/moments.js';
 import { compileChapter } from './core/levelgen.js';
 import { lightTells } from './core/lighttells.js';
 import { voiceCues } from './audio/voices.js';
@@ -42,6 +43,7 @@ const createHud = await opt('./ui/hud.js', 'createHud');
 const createScreens = await opt('./ui/screens.js', 'createScreens');
 const createBossView = await opt('./gfx/boss.js', 'createBossView');
 const createSetPieces = await opt('./gfx/setpieces.js', 'createSetPieces');
+const createRing = await opt('./gfx/ring.js', 'createRing');
 
 const canvas = document.getElementById('view');
 const uiRoot = document.getElementById('ui');
@@ -197,11 +199,21 @@ function updateAttract(dt) {
   if (lanternLight) { lanternLight.intensity = 24; lanternLight.distance = 30; lanternLight.decay = 0.8; } // a dim glow so the street and its watchers read behind the title
 }
 
+// the countdown ring plus an invisible shootable ball at its centre (hit kind 'countdown')
+function makeRing() {
+  const r = createRing ? createRing() : null;
+  if (!r) return null;
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 6), new THREE.MeshBasicMaterial({ visible: false }));
+  ball.userData.hit = { kind: 'countdown', id: null };
+  r.group.add(ball); r.ball = ball; scene.add(r.group);
+  return r;
+}
+
 function teardown() {
   stopAttract();
   if (!run) return;
   if (run.flashFigs) run.flashFigs.acts.dispose();
-  run.world.dispose(); run.props.dispose(); run.actors.dispose(); run.fx.dispose(); run.bossView.dispose(); run.setPieces.dispose();
+  run.world.dispose(); run.props.dispose(); run.actors.dispose(); run.fx.dispose(); run.bossView.dispose(); run.setPieces.dispose(); if (run.ring) { scene.remove(run.ring.group); run.ring.dispose(); }
   if (run.dawnLight) scene.remove(run.dawnLight);
   if (run.warm) run.warm.dispose();
   run = null;
@@ -219,7 +231,8 @@ function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.no
   const world = buildWorld(scene, level, set, { houseSlots });
   const props = createProps(scene, level, set, world.occluders, houseSlots);
   scene.traverse((o) => { if (o.isMesh && !o.castShadow) o.receiveShadow = true; });
-  run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), setPieces: createSetPieces(scene), tells: {}, smoulderT: 0, look: null };
+  moments = makeMoments(); slowLeft = 0;
+  run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), setPieces: createSetPieces(scene), ring: makeRing(), tells: {}, smoulderT: 0, look: null };
   screens.hideAll?.();
   setPaused(false);
   if (atStop === 0 && !loading) showCard(def, i);
@@ -244,9 +257,11 @@ async function progress(done, text) {
   await painted();
 }
 // Build a chapter behind the loading screen, so nothing stalls once it is visible.
+let contCount = 0, pendingCont = 0; // continues used this chapter; each lowers the best possible rank by a letter
 async function loadRun(i, oil, atStop = 0, override, notice) {
   if (loading) return;
   loading = true;
+  contCount = pendingCont; pendingCont = 0;
   if (!notice) grabMouse(); // still inside the click that asked for the chapter
   // With a notice up, the chapter builds behind it; "Go down" leaves it, to the bar if the build is not done.
   let ready = false, read = Promise.resolve();
@@ -299,6 +314,7 @@ function continueRun() {
   if (run && run.chapterIndex === -1) return startEndless();
   const stopIdx = Math.max(0, run.game.rider.stopIndex);
   const atBoss = !!(run.level.stops[stopIdx] && run.level.stops[stopIdx].boss);
+  pendingCont = contCount + 1;
   loadRun(run.chapterIndex, atBoss ? 100 : 60, stopIdx); // a full lamp for another try at the Wick-Mother
 }
 
@@ -319,7 +335,9 @@ function creatureVoices(events, dt) {
   run.voices = r.mem;
   for (const c of r.cues) audio.voice?.(c);
 }
+let moments = makeMoments(), slowLeft = 0; // moments.js beats: a stamp each, rare slow motion of the sim step only
 function dispatch(events, dt = 0) {
+  { const m = feedMoments(moments, events, run.game.t); moments = m.state; for (const b of m.moments) { fb.lore(b.stamp, ''); slowLeft = Math.max(slowLeft, b.slow); } }
   safe('voices', () => creatureVoices(events, dt));
   for (const ev of events) {
     run.actors.onEvent(ev, run.game);
@@ -349,12 +367,14 @@ function dispatch(events, dt = 0) {
     if (ev.type === 'beamWarn') fb.say('Duck!', '#ffd08a', 1100);
     if (ev.type === 'brazierLit') run.world.setBrazierLit(ev.id);
     if (ev.type === 'killed' && ev.pos) scorePop(ev, run.game);
+    if (ev.type === 'shot' && ev.lever) { audio.play('buckBoom'); setTimeout(() => audio.play('leverCock'), 350); run.shake = Math.max(run.shake || 0, 0.1); }
     if (ev.type === 'shot' && ev.buck) { setTimeout(() => audio.play('shot'), 25); audio.play('buckBoom'); run.shake = Math.max(run.shake || 0, 0.12); }
     if (ev.type === 'shells') audio.play('reload');
     if (ev.type === 'lampBroken') { run.fx.impact(new THREE.Vector3(...ev.pos), new THREE.Vector3(0, 1, 0), 'wall'); audio.play('spitShot'); audio.play('wail'); run.shake = 0.15; }
     if (ev.type === 'lightning') run.flash = 1;
     if (ev.type === 'bossDying') run.dawn = 0.0001; // the Great Lamp relights: warm light floods the cavern
     if (ev.type === 'playerHit') { run.shake = 0.35; damageFeedback(ev); }
+    if (ev.type === 'leverFound') fb.say(`Lever rifle: ${run.game.player.lever} rounds. Duck, then Tab to swap`, '#ffd08a', 2200);
     if (ev.type === 'shells') fb.say(`Next ${run.game.player.buck} shots: buckshot`, '#ffd08a', 1800);
     if (ev.type === 'brazierLit') fb.say('Brazier lit', '#ffd08a');
     if (ev.type === 'playerDead') {
@@ -402,7 +422,7 @@ function onChapterComplete() {
   const last = i + 1 >= CHAPTERS.length;
   setTimeout(() => {
     setPaused(true);
-    const results = () => screens.showResults?.(run.game, run.def, !last);
+    const results = () => screens.showResults?.({ ...run.game, continues: contCount }, run.def, !last);
     if (last && NOTICES.ending && screens.showNotice) screens.showNotice(NOTICES.ending, results, 'Read the ledger');
     else results();
   }, last ? 3500 : 1200);
@@ -625,7 +645,8 @@ function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (run && !flow.paused) {
-    acc += dt;
+    if (slowLeft > 0) slowLeft -= dt;
+    acc += slowLeft > 0 ? dt * 0.35 : dt;
     let steps = 0;
     while (acc >= STEP && steps < 5) {
       input.duck = input.duckKey || input.duckMouse;
@@ -653,6 +674,20 @@ function tick(now) {
     safe('fx', () => run.fx.sync(g, dt));
     safe('boss', () => run.bossView.sync(g, dt));
     safe('pieces', () => run.setPieces.sync(g, dt));
+    safe('ring', () => { // real countdowns first; else the ring shows the grabber / duel / falling-sign windups (display only)
+      if (!run.ring) return;
+      let c = (g.counts || []).find((x) => x.state === 'active') || null;
+      if (c) run.ring.ball.userData.hit.id = c.id;
+      else {
+        const e = g.enemies.find((x) => x.alive && x.state === 'windup' && (x.type === 'grabber' || x.type === 'duelist'));
+        const f = (g.pieces || []).find((x) => x.kind === 'falling' && x.state === 'tell');
+        const base = { state: 'active', need: 1, hits: 1, jam: 0 };
+        if (e) { const time = e.type === 'grabber' ? 2.6 : 1.6; c = { ...base, kind: e.type, time, left: time * (1 - e.windup), pos: e.pos }; }
+        else if (f) c = { ...base, kind: 'sign', time: f.tell, left: f.tell - f.t, pos: f.pos };
+      }
+      run.ring.ball.scale.setScalar(c && c.id ? 1 : 0);
+      run.ring.update(c, camera, g.t);
+    });
     safe('vm', () => vm.update(dt, g, mouse.ndc));
     if (lanternLight && run.def.set !== 'town') lanternLight.intensity *= 0.6; // claude: interiors are close; dimmer lamp
     if (lanternLight) { lanternLight.position.set(settings.hand ? 0.45 : -0.45, 0.2 - 0.15 * g.player.duck, 0.55); vmGlow.intensity = lanternLight.intensity * 0.02; vmKey.intensity = g.player.oil > 0 && !g.player.shut ? 3 * Math.min(1, lanternLight.intensity / 50) : 0; } // claude: light from just behind the shoulder, no blow-out at arm's length
@@ -660,7 +695,7 @@ function tick(now) {
     if (vmCam.aspect !== camera.aspect) { vmCam.aspect = camera.aspect; vmCam.updateProjectionMatrix(); }
     hud.update(g, run.def);
     if (!flow.paused) hints.update(g);
-    const buck = g.player.buck || 0;
+    const buck = g.player.weapon === 'lever' ? (g.player.lever || 0) : (g.player.buck || 0);
     if (buckEl.dataset.n !== String(buck)) { buckEl.dataset.n = String(buck); buckEl.textContent = ''; for (let i = 0; i < buck; i++) buckEl.appendChild(document.createElement('i')); }
     if (!flow.paused) lightTell(g, dt);
     if (!!g.player.shut !== !!run.wasShut) { run.wasShut = !!g.player.shut; audio.play('shutter'); }

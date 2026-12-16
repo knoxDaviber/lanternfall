@@ -26,6 +26,7 @@ import { makeRail } from './rail.js';
 import { ENEMY_TYPES } from './enemies.js';
 import { floorAt, fixSpawn, isFree, segmentBlocked } from './layout.js';
 import { planEntry } from './entry.js';
+import { framing } from './framing.js';
 
 const DEG = Math.PI / 180;
 const EPS = 1e-9;
@@ -320,7 +321,7 @@ export function compileChapter(def) {
     u = Math.min(1, Math.max(0, u));
     lastU = u;
 
-    const look = Array.isArray(sdef.look) ? sdef.look : [0, 1.5, 12]; // spec default
+    const { look, fov } = framing(sdef);
     const to = sub(localToWorld(frame.origin, frame.ahead, look), frame.origin);
     const flat = norm([to[0], 0, to[2]]);
     const view = { ...frame, ahead: len(flat) > EPS ? flat : frame.ahead };
@@ -332,9 +333,12 @@ export function compileChapter(def) {
     const stop = {
       u,
       lookAt: localToWorld(frame.origin, frame.ahead, look),
+      fov,
       clock: num(sdef.clock), // Assumption: a missing clock means 0 (no time pressure)
       spawns: compileSpawns(layout.halfWidth ? withFlank(sdef.spawns, def.flank, stops.length, sdef.clock) : sdef.spawns, frame.origin, frame.ahead, layout, view, { points, index: sp.index }),
     };
+    if (sdef.frame) stop.frame = sdef.frame;
+    if (sdef.intent) stop.intent = sdef.intent;
     const braziers = compileBraziers(sdef.braziers, frame.origin, frame.ahead, layout.halfWidth);
     if (braziers) stop.braziers = braziers;
     const finds = (def.finds || []).filter((x) => x.stop === stops.length).map((x) => {
@@ -356,6 +360,15 @@ export function compileChapter(def) {
       return { ...rest, id: `set-${def.id}-${stops.length}-${n}`, floor, pos: [c[0], floor + at[1], c[2]] };
     });
     if (pieces.length) stop.events = pieces;
+    // countdowns (core/countdown.js): same `at` frame as set pieces
+    const counts = (sdef.countdowns || []).map((e, n) => {
+      const { pos, dir } = alongTrack(points, sp.index, e.at[2]);
+      const c = add(pos, scale(norm(cross(dir, UP)), e.at[0]));
+      const floor = floorAt(layout, c[0], c[2]);
+      const { at, ...rest } = e;
+      return { ...rest, id: `count-${def.id}-${stops.length}-${n}`, pos: [c[0], floor + at[1], c[2]] };
+    });
+    if (counts.length) stop.countdowns = counts;
     if (sdef.chase) stop.chase = { ...sdef.chase };
     if (sdef.boss) stop.boss = { pos: localToWorld(frame.origin, frame.ahead, sdef.boss.at || [0, 0, 14]) };
     stops.push(stop);

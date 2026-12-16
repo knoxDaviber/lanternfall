@@ -142,7 +142,7 @@ export function isGuttering(p) {
 
 /** lightRadius(p) → number, in metres. 0 when the flame is out. */
 export function lightRadius(p) {
-  if (p.oil === 0 || p.shut) return 0;
+  if (p.oil === 0 || p.shut || p.snuffed) return 0;
   const base = (2 + 16 * Math.pow(p.oil / 100, 0.7)) * (1 - 0.3 * (p.dark || 0));
   return base * (p.flare > 0 ? 2 : 1);
 }

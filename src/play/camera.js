@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import * as G from '../core/game.js';
 import { cameraLook } from '../core/rail.js';
+import { BASE_FOV } from '../core/framing.js';
 import { TURN_YAW, TURN_PITCH, cartSway } from './cart_motion.js';
 
 const tmpLook = new THREE.Vector3();
@@ -15,6 +16,12 @@ export function placeCamera(run, dt, { camera, mouse, settings }) {
   const sway = cartSway(g.t, settings.calmMotion);
   run.sway = { x: sway.x * run.ride, y: sway.y * run.ride, roll: sway.roll * run.ride };
   camera.position.set(p[0], p[1] - 0.75 * g.player.duck + run.sway.y, p[2]);
+  const st = g.rail.stops?.[g.rider.stopIndex];
+  const wantFov = g.phase === 'riding' || !st?.fov ? BASE_FOV : st.fov;
+  if (Math.abs(camera.fov - wantFov) > 0.01) {
+    camera.fov += (wantFov - camera.fov) * (1 - Math.exp(-dt * 3));
+    camera.updateProjectionMatrix();
+  }
   const target = cameraLook(g.rider, g.rail);
   // Only the game turns you round (the looks back down the line). Ease the angles, not the look point:
   // a point easing from ahead to behind goes through your own head and flips the view in one frame.

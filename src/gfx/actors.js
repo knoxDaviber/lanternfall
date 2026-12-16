@@ -803,6 +803,7 @@ const BUILDERS = { hollow: skinned, grabber: skinnedOr('grabber', skinned), duel
   shade: (id) => buildShade({ THREE, part, eyePair, eyeMat }, id),
   // claude: the spider-like crawler (lurker.js) replaces the biped-kit lurker
   lurker: skinnedOr('lurker', (id) => buildCrawler({ THREE, part, eyePair, eyeMat, bodyMat, skull: SKIN.head, limb: crawlerLimb() }, id)) };
+BUILDERS.sprinter = BUILDERS.lurker; BUILDERS.snuffer = BUILDERS.moth; // stand-in bodies until A9 art
 let _crawlerLimb = null;
 function crawlerLimb() {
   if (!_crawlerLimb) {
@@ -834,6 +835,13 @@ export function createActors(scene) {
     // ASSUMPTION: the foreman is a fixed 1.0 scale (he is the set piece, not crowd);
     // the 0.92–1.08 crowd variance would break his stated ~2.35 m height.
     b.scale = enemy.type === 'foreman' ? 1.0 : 0.92 + Math.random() * 0.16;
+    if (enemy.type === 'moth') { // judge 12-16: a speck at 4.5 m; bigger, and an amber glow so it reads against black
+      b.scale *= 1.8;
+      b.group.traverse((o) => { if (o.isMesh && o.material && o.material.emissive) { o.material.emissive.set(0xffb347); o.material.emissiveIntensity = 0.45; } });
+    }
+    if (enemy.type === 'grabber' || enemy.type === 'duelist') { // judge 12-16: too dark against black; lift the albedo a little with a warm emissive
+      b.group.traverse((o) => { if (o.isMesh && o.material && o.material.emissive && !o.userData.noLift) { o.material.emissive.set(0x4a2c1a); o.material.emissiveIntensity = 0.4; } });
+    }
     b.group.scale.setScalar(b.scale);
     b.group.position.set(enemy.pos[0], enemy.pos[1], enemy.pos[2]);
     // claude: lantern throws their shadows; only the big parts cast (each caster costs 6 cube-face draws)
@@ -985,6 +993,7 @@ export function createActors(scene) {
   }
 
   function animate(a, enemy, dt) {
+    a.group.visible = !enemy.hidden; // a Sprinter's shriek comes from off screen
     const st = enemy.state, w = enemy.windup || 0;
     a.animT += dt * (a.speed > 2 ? 1.6 : 1);
     const A = a.anim;
@@ -1129,12 +1138,13 @@ export function createActors(scene) {
 
   function sync(game, dt) {
     const seen = new Set();
+    let built = 0; // one new body per frame: a crowd of 12 appearing at once is spread over 12 frames
     const pp = playerPos(game); _pp.set(pp[0], pp[1], pp[2]); // claude: pp is an array, not a Vector3
     for (const enemy of game.enemies) {
       if (!enemy.alive) continue;
       seen.add(enemy.id);
       let a = actors.get(enemy.id);
-      if (!a) { a = makeActor(enemy); }
+      if (!a) { if (built++ >= 1) continue; a = makeActor(enemy); }
       // speed estimate
       _v.set(enemy.pos[0], enemy.pos[1], enemy.pos[2]);
       a.speed = smoothSpeed(a.speed, _v.distanceTo(a.prev), dt); // one frame alone reads 0 or double on fast screens

@@ -445,7 +445,7 @@ export function createViewmodel(camera) {
     lanternLight.decay = 0.8; // claude: flatter falloff: less blow-out at arm's length
     let inten = 26 * flick; // claude: linear decay (set below) so the light reaches the radius edge
     if (flareT > 0) inten *= 2.5;
-    if (!alive || player?.shut) inten = 0; // hooded
+    if (!alive || player?.shut || player?.snuffed) inten = 0; // hooded
     lanternLight.intensity = inten;
     lanternLight.visible = inten > 0.0001 || !!player?.shut; // hooding must not change the light count (recompiles)
 
@@ -550,7 +550,29 @@ export function createViewmodel(camera) {
 
   // claude: swap in the Blender-built revolver (assets/src/revolver.py) when it loads; keep the glove,
   // forearm and muzzle flash, hide the procedural gun parts. The model's CYLINDER spins with the drum.
-  let modelCyl = null;
+  let modelCyl = null, modelRoot = null;
+  // long guns: scattergun (twin barrels, forend) and lever rifle (one barrel, loop lever), both on the revolver's hand
+  const longGun = (kind) => {
+    const g = new THREE.Group(); g.visible = false;
+    const barrelGeo = keep(new THREE.CylinderGeometry(0.012, 0.013, 0.46, 8));
+    const offs = kind === 'scattergun' ? [-0.014, 0.014] : [0];
+    for (const x of offs) { const b = part(barrelGeo, matSteel, x, 0.012, -0.25); b.rotation.x = Math.PI / 2; g.add(b); }
+    g.add(part(keep(new THREE.BoxGeometry(0.044, 0.03, 0.16)), matWood, 0, 0.0, -0.17)); // forend
+    g.add(part(keep(new THREE.BoxGeometry(0.036, 0.05, 0.09)), kind === 'lever' ? matSteel : matBrass, 0, 0.0, 0.0)); // receiver
+    if (kind === 'lever') { const loop = part(keep(new THREE.TorusGeometry(0.03, 0.005, 6, 12)), matSteel, 0, -0.045, 0.03); loop.rotation.y = Math.PI / 2; g.add(loop); }
+    g.add(part(keep(new THREE.BoxGeometry(0.03, 0.05, 0.2)), matWood, 0, -0.012, 0.14)); // stock
+    gun.add(g); return g;
+  };
+  const longs = { scattergun: longGun('scattergun'), lever: longGun('lever') };
+  const revParts = []; let shownWeapon = 'revolver';
+  function showWeapon(w) {
+    if (w === shownWeapon) return; shownWeapon = w;
+    if (!revParts.length) { const keepParts = new Set([handR, forearmR, flash, flashLight, longs.scattergun, longs.lever]); for (const c of gun.children) if (!keepParts.has(c)) revParts.push(c); }
+    const parts = modelRoot ? [modelRoot] : revParts;
+    for (const c of revParts) c.visible = false;
+    for (const c of parts) c.visible = w === 'revolver';
+    longs.scattergun.visible = w === 'scattergun'; longs.lever.visible = w === 'lever';
+  }
   import('three/addons/loaders/GLTFLoader.js')
     .then(({ GLTFLoader }) => new GLTFLoader().loadAsync('assets/models/revolver.glb'))
     .then((g) => {
@@ -567,7 +589,7 @@ export function createViewmodel(camera) {
       });
       const keepParts = new Set([handR, forearmR, flash, flashLight]);
       for (const c of [...gun.children]) if (!keepParts.has(c)) c.visible = false;
-      gun.add(model);
+      gun.add(model); modelRoot = model; if (shownWeapon !== 'revolver') model.visible = false;
       modelCyl = model.getObjectByName('CYLINDER');
       if (modelCyl) { // claude: recentre so it spins on its own axis (its pivot was off-axis)
         const meshes = [];
@@ -583,6 +605,7 @@ export function createViewmodel(camera) {
   const baseUpdate = update;
   function updateWithModel(dt, game, ndc) {
     baseUpdate(dt, game, ndc);
+    showWeapon(game?.player?.weapon || 'revolver');
     if (modelCyl) modelCyl.rotation.z = drum.rotation.y; // Blender Y (cylinder axis) becomes glTF Z
   }
 

@@ -8,6 +8,8 @@ export const VOICES = {
   grabber: { spawn: 'grabber_scrape', attack: 'grabber_strain', hurt: 'hollow_hurt', death: 'hollow_death', idle: 'grabber_strain', every: [1.2, 2] },
   moth: { spawn: 'moth_flutter', attack: 'moth_flutter', hurt: 'moth_flutter', death: 'moth_flutter', idle: 'moth_flutter', every: [1.5, 2.5] },
   shade: { spawn: 'shade_whisper', attack: 'lurker_hiss', hurt: 'shade_death', death: 'shade_death', idle: 'shade_whisper', every: [3, 6] },
+  sprinter: { spawn: 'lurker_hiss', attack: 'lurker_hiss', hurt: 'hollow_hurt', death: 'lurker_death', idle: 'lurker_skitter', every: [1.5, 3] }, // placeholder voices: own sounds come with A9 art
+  snuffer: { spawn: 'shade_whisper', attack: 'shade_whisper', hurt: 'shade_death', death: 'shade_death', idle: 'shade_whisper', every: [2, 4] },
   foreman: { spawn: 'foreman_roar', attack: 'foreman_roar', hurt: 'foreman_hurt', death: 'foreman_roar', idle: 'foreman_step', every: [0.9, 1.2] },
   lamplighter: { spawn: 'lamplighter_hum', attack: 'lamplighter_hum', hurt: 'lamplighter_hum', death: 'hollow_death', idle: 'lamplighter_hum', every: [3, 5] },
 };

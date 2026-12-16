@@ -2,7 +2,7 @@ export const FINDS = {
   gate: [
     { stop: 1, pos: [1.8, 0.9, 9], kind: 'oil', text: 'The gate is chained at dark and the key is not here.' },
     { stop: 4, pos: [-1.5, 1.1, 11], kind: 'lore', text: 'Names are to be written at the gate after dark.' },
-    { stop: 8, pos: [2.1, 0.7, 8], kind: 'lore', text: 'No cart leaves this lane while the Lamp is out.' },
+    { stop: 9, pos: [2.1, 0.7, 8], kind: 'lore', text: 'No cart leaves this lane while the Lamp is out.' },
     { stop: 11, pos: [-2.3, 1.4, 13], kind: 'score', text: 'The toll book says everyone went through before noon.' },
   ],
   pithead: [
@@ -27,7 +27,7 @@ export const FINDS = {
     { stop: 2, pos: [-2.1, 1.1, 13], kind: 'oil', text: 'No. 3 level is drowned past the second rail.' },
     { stop: 5, pos: [1.9, 0.6, 8], kind: 'lore', text: 'The old workings burn below and the air will not hold you.' },
     { stop: 8, pos: [-1.4, 1.5, 11], kind: 'lore', text: 'The Lamp was hung where the coal runs out.' },
-    { stop: 11, pos: [2.3, 1.0, 7], kind: 'ammo', text: 'Someone chalked the wall and the chalk is still wet.' },
+    { stop: 11, pos: [2.3, 1.0, 7], kind: 'lever', text: 'Someone chalked the wall and the chalk is still wet.' },
   ],
   lamp: [
     { stop: 1, pos: [1.5, 1.4, 9], kind: 'lore', text: 'The Lamp is out and the glass is unbroken.' },

@@ -22,6 +22,7 @@ import { separate } from './separation.js';
 import { gradeStop } from './grade.js';
 import { makeEvent, updateEvent, shootEvent, blocksClear } from './events.js';
 import { inView } from './threats.js';
+import { makeCountdown, startCountdown, tickCountdown, hitCountdown } from './countdown.js';
 import { wardOf, preyWorld, releasePrey, strikeWard } from './escort.js';
 import { add, dist } from './vec.js';
 import { CHASE, makeRunners, updateRunner, runnerPos } from './chase.js';
@@ -78,6 +79,7 @@ const BRAZIER_OIL = 5;
 /** What a find pays out, by its kind ('lore' is its own reward). */
 const FIND_OIL = 15;
 const FIND_SHELLS = 4;
+const FIND_LEVER = 8;
 const FIND_PTS = 500;
 /** Points for lighting a brazier (no score.js helper exists for this one). */
 const BRAZIER_PTS = 100;
@@ -154,6 +156,7 @@ export function makeGame(level, seed = 1, oil = PLAYER.maxOil, opts = {}) {
     director: makeDirector(level.stops),
     enemies: [],
     projectiles: [],
+    counts: [], // countdowns of the current stop (core/countdown.js)
     pieces: [], // set pieces of the current stop (core/events.js)
     zones: [],
     runners: [], // chasers beside the cart (core/chase.js)
@@ -249,9 +252,22 @@ function gradeEnd(s, events, timedOut) {
   s.grades = (s.grades || []).concat(grade);
   events.push({ type: 'stopGrade', grade, index: st.index });
   if (grade === 'S') {
-    s.player = { ...s.player, buck: (s.player.buck || 0) + S_SHELLS };
+    s.player = { ...s.player, buck: (s.player.buck || 0) + S_SHELLS, weapon: 'scattergun' };
     events.push({ type: 'shells' });
   }
+}
+
+/** Advance the countdown rings; a failed one costs its `dmg` unless you are down. */
+function updateCounts(s, dt, events) {
+  if (!s.counts?.length) return;
+  s.counts = s.counts.map((c) => {
+    const r = tickCountdown(c, dt);
+    for (const ev of r.events) {
+      events.push(ev);
+      if (ev.type === 'countFail' && c.dmg > 0 && isExposed(s.player) && applyDamage(s, c.dmg, c.id)) events.push({ type: 'playerHit', dmg: c.dmg, by: c.id });
+    }
+    return r.countdown;
+  });
 }
 
 /** Advance the set pieces: a falling one hurts unless you are down; a dropped load kills what is under it. */
@@ -400,6 +416,7 @@ export function updateGame(g, dt, input) {
   // 5. Player (duck easing, reload, oil burn, darkness clock).
   const [from, to] = s.level.dark || [0, 0];
   s.player = { ...s.player, dark: from + (to - from) * s.rider.u };
+  s.player = { ...s.player, snuffed: s.enemies.some((e) => e.type === 'snuffer' && e.state === 'snuff') }; // a Snuffer on the lantern: near dark until it dies
   s.player = updatePlayer(s.player, simDt, { duck, shut: !!(input && input.shut) });
   const hidden = s.player.shut && s.player.breath > 0; // they lose you until you must breathe
   if (s.hard && !s.player.dead) s.player = { ...s.player, oil: Math.max(0, s.player.oil - HARD.extraBurn * simDt) };
@@ -432,6 +449,8 @@ export function updateGame(g, dt, input) {
       })) : [];
       s.phase = 'stop';
       s.pieces = (stop?.events || []).map(makeEvent);
+      s.counts = [];
+      for (const d of stop?.countdowns || []) { const r = startCountdown({ ...makeCountdown(d), dmg: d.dmg || 0, reward: d.reward || 0 }); s.counts.push(r.countdown); events.push(...r.events); }
       s.stopStats = { index, t0: s.t, clock: (stop && stop.clock) || 60, shots: s.score.shots, hits: s.score.hits, damage: 0 };
       for (const x of stop?.finds || []) s.projectiles = s.projectiles.concat([{ ...makeDrop(x.id, x.pos, 0, 'find'), find: x }]);
       if (stop && stop.boss) { s.boss = makeBoss(stop.boss.pos, s.rng); s.weak = makeWeak(); } // claude: boss stop
@@ -453,8 +472,9 @@ export function updateGame(g, dt, input) {
     }
     const bossAlive = !!(s.boss && s.boss.alive);
     updatePieces(s, simDt, events);
+    updateCounts(s, simDt, events);
     if (s.zones.some((z) => z.until && z.until <= s.t)) s.zones = s.zones.filter((z) => !z.until || z.until > s.t);
-    if (!bossAlive && stopCleared(s.director) && !(s.pieces || []).some(blocksClear)) {
+    if (!bossAlive && stopCleared(s.director) && !(s.pieces || []).some(blocksClear) && !(s.counts || []).some((c) => c.state === 'active')) {
       s.score = onStopClear(s.score, s.boss ? 0 : s.director.timeLeft, s.player.oil); // claude: boss clock is nominal
       s.phase = 'clearing';
       s.clearT = CLEAR_TIME;
@@ -472,6 +492,7 @@ export function updateGame(g, dt, input) {
       s.enemies = [];
       s.director = { ...s.director, pending: [] };
       s.pieces = [];
+      s.counts = [];
       s.phase = 'clearing';
       s.clearT = CLEAR_TIME_TIMEOUT;
       events.push({ type: 'timeout' });
@@ -702,14 +723,15 @@ function shot(g, hit, aim) {
     for (const ev of res.events) {
       events.push(ev);
       if (ev.type === 'shells') {
-        s.player = { ...s.player, buck: (s.player.buck || 0) + ev.amount };
+        s.player = { ...s.player, buck: (s.player.buck || 0) + ev.amount, weapon: 'scattergun' };
         s.score = onPickup(s.score);
       }
       if (ev.type === 'find') {
         s.finds = (s.finds || 0) + 1;
         s.score = onHit(onPickup(s.score));
         if (ev.reward === 'oil') s.player = addOil(s.player, FIND_OIL);
-        else if (ev.reward === 'ammo') { s.player = { ...s.player, buck: (s.player.buck || 0) + FIND_SHELLS }; events.push({ type: 'shells' }); }
+        else if (ev.reward === 'ammo') { s.player = { ...s.player, buck: (s.player.buck || 0) + FIND_SHELLS, weapon: 'scattergun' }; events.push({ type: 'shells' }); }
+        else if (ev.reward === 'lever') { s.player = { ...s.player, lever: (s.player.lever || 0) + FIND_LEVER, weapon: 'lever' }; events.push({ type: 'leverFound' }); }
         else if (ev.reward === 'score') s.score = { ...s.score, score: s.score.score + FIND_PTS };
       }
       if (ev.type === 'oil') {
@@ -749,6 +771,17 @@ function shot(g, hit, aim) {
       events.push(ev);
       if (ev.type === 'heartBroken') { s.score = onKill(s.score, s.t, 'boss'); s.hitstop = 0.15; }
     }
+    return { game: s, events };
+  }
+
+  if (hit.kind === 'countdown') {
+    const c = (s.counts || []).find((x) => x.id === hit.id);
+    const res = c ? hitCountdown(c) : { events: [] };
+    if (!res.events.length) { s.score = onMiss(s.score); events.push({ type: 'miss' }); return { game: s, events }; }
+    s.counts = s.counts.map((x) => (x.id === hit.id ? res.countdown : x));
+    s.score = onHit(s.score);
+    if (res.events.some((e) => e.type === 'countSave') && c.reward > 0) s.player = { ...s.player, oil: Math.min(100, s.player.oil + c.reward) };
+    events.push(...res.events);
     return { game: s, events };
   }
 
@@ -802,7 +835,7 @@ export function fireSpread(g, hits, aims = []) {
   const first = hits.findIndex(Boolean);
   if (!(p.buck > 0)) return fire(g, hits[first] || null, aims[first]);
   if (p.dead || p.duck > 0 || p.cooldown > 0) return { game: g, events: [] };
-  let s = { ...g, player: { ...p, buck: p.buck - 1, cooldown: 0.35 } };
+  let s = { ...g, player: { ...p, buck: p.buck - 1, cooldown: 0.35, weapon: p.buck > 1 ? p.weapon : 'revolver' } };
   const events = [{ type: 'shot', buck: true }];
   const seen = new Set();
   let struck = 0;
@@ -822,5 +855,42 @@ export function fireSpread(g, hits, aims = []) {
     }
   }
   if (!struck) { s.score = onMiss(s.score); events.push({ type: 'miss' }); comboEvents(g, s, events); }
+  return { game: s, events };
+}
+
+// Weapon choice: swapped only while ducked, and only to one you carry. Shells pick the scattergun, a lever find the rifle.
+export function setWeapon(g, name) {
+  const p = g.player;
+  const has = { revolver: true, scattergun: (p.buck || 0) > 0, lever: (p.lever || 0) > 0 };
+  if (p.duck < 0.5 || p.dead || !has[name] || (p.weapon || 'revolver') === name) return g;
+  return { ...g, player: { ...p, weapon: name } };
+}
+export function cycleWeapon(g) {
+  const order = ['revolver', 'scattergun', 'lever'], i = order.indexOf(g.player.weapon || 'revolver');
+  for (let k = 1; k <= 3; k++) { const r = setWeapon(g, order[(i + k) % 3]); if (r !== g) return r; }
+  return g;
+}
+
+// Lever rifle: slow, one round, goes through the target and the next (each enemy struck takes 2 hits). Uses lever rounds only.
+export function fireLever(g, hit, aim) {
+  const p = g.player;
+  if (!(p.lever > 0)) return fire(g, hit, aim);
+  if (p.dead || p.duck > 0 || p.cooldown > 0) return { game: g, events: [] };
+  let s = { ...g, player: { ...p, lever: p.lever - 1, cooldown: 0.7 } };
+  const events = [{ type: 'shot', lever: true }];
+  let struck = 0;
+  if (hit) {
+    const times = hit.kind === 'enemy' ? 2 : 1;
+    for (let k = 0; k < times; k++) {
+      if (hit.kind === 'enemy' && !s.enemies.some((e) => e.id === hit.id && e.alive)) break;
+      const keep = s.player;
+      const r = fire({ ...s, player: { ...keep, ammo: 6, cooldown: 0, duck: 0 } }, hit, aim);
+      s = { ...r.game, player: { ...keep, oil: r.game.player.oil } };
+      for (const ev of r.events) if (ev.type !== 'shot' && ev.type !== 'miss') events.push(ev);
+      struck++;
+    }
+  }
+  if (!struck) { s.score = onMiss(s.score); events.push({ type: 'miss' }); comboEvents(g, s, events); }
+  if (!(s.player.lever > 0) && s.player.weapon === 'lever') s.player = { ...s.player, weapon: 'revolver' };
   return { game: s, events };
 }
