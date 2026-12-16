@@ -195,9 +195,10 @@ function killKind(type, headshot) {
 /** Apply an enemy 'killed' event: score, oil drop, director bookkeeping. */
 function applyKill(s, ev, type) {
   s.score = onKill(s.score, s.t, killKind(type, ev.headshot));
-  if (ev.drop > 0) {
+  const dropSize = Math.round(ev.drop * (s.level.dropScale ?? 1));
+  if (dropSize > 0) {
     s.projectiles = s.projectiles.concat([
-      makeDrop(s.nextId++, [ev.pos[0], ev.pos[1] + 1.0, ev.pos[2]], ev.drop),
+      makeDrop(s.nextId++, [ev.pos[0], ev.pos[1] + 1.0, ev.pos[2]], dropSize),
     ]);
   }
   // claude: a tin of buckshot: always from foremen, often from wailers, rarely from the rest
@@ -212,7 +213,8 @@ function applyKill(s, ev, type) {
 function applyDamage(s, amount, id) {
   if (s.player.dead) return false;
   const before = s.player.oil;
-  s.player = damage(s.player, s.hard ? amount * HARD.dmg : s.easy ? amount * EASY.dmg : amount);
+  const scaled = amount * (s.level.dmgScale ?? 1); // P4-12: per-chapter bite
+  s.player = damage(s.player, s.hard ? scaled * HARD.dmg : s.easy ? scaled * EASY.dmg : scaled);
   if (!(s.player.oil < before)) return false;
   s.score = onDamage(s.score);
   if (s.stopStats) s.stopStats = { ...s.stopStats, damage: s.stopStats.damage + before - s.player.oil };
@@ -327,7 +329,7 @@ function updateChase(s, dt, events) {
 
 /** Spawn one wave def as an enemy record. */
 function spawnFromDef(s, def) {
-  s.enemies = s.enemies.concat([spawnEnemy(def.id, def.type, def)]);
+  s.enemies = s.enemies.concat([spawnEnemy(def.id, def.type, { ...def, delay: 0 })]); // the director has already waited
 }
 
 /** Drop a dead enemy from the live list (and from the director's alive set). */
@@ -468,11 +470,22 @@ export function updateGame(g, dt, input) {
         s.director = onEnemyRemoved(s.director, e.id);
       }
       s.enemies = [];
+      s.director = { ...s.director, pending: [] };
       s.pieces = [];
       s.phase = 'clearing';
       s.clearT = CLEAR_TIME_TIMEOUT;
       events.push({ type: 'timeout' });
       gradeEnd(s, events, true);
+    }
+  }
+
+  // Moths still to come when their stop cleared arrive on the way to the next one.
+  if (s.phase !== 'stop' && s.director.pending.length) {
+    const res = updateDirector(s.director, simDt);
+    s.director = { ...res.director, timeLeft: s.director.timeLeft };
+    for (const def of res.spawnNow) {
+      spawnFromDef(s, def);
+      events.push({ type: 'spawn', id: def.id, enemyType: def.type });
     }
   }
 

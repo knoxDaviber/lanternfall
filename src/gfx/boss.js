@@ -29,6 +29,7 @@
 // no stick figure, no stray marker meshes anywhere in this file.
 import * as THREE from 'three';
 import { heartWorldPos } from '../core/boss.js';
+import { attachBossMesh, bossMeshReady } from './bossmesh.js';
 import { playerPos } from '../core/game.js';
 
 // --- palette (STYLE.md): dirty poured wax, not bright ivory ----------------------
@@ -79,6 +80,7 @@ const MIST_RADIUS = 25;
 const HEAD_BASE_RX = 0.85; // drooping head rest pose (looking down at the cart)
 const EYE_SCALE = 0.25;    // ember eyes in the deep sockets, bright
 const HAND_LIGHT_RANGE = 6; // sweep telegraph light distance
+const HEART_SCALE = 0.55;
 const HEART_SINK = 0.35;   // round 6: how far along the facing direction a heart is sunk
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -759,6 +761,7 @@ export function createBossView(scene) {
     if (!v || !ev) return;
     switch (ev.type) {
       case 'bossTelegraph':
+        v.lastAttack = ev.attack;
         if (ev.attack === 'summon') {
           // spread: both long arms swing out and up
           v.armR.shoulder.rotation.set(-0.40, 0, 0.10 + 1.30);
@@ -797,7 +800,7 @@ export function createBossView(scene) {
   function sync(game, dt) {
     const b = game.boss;
     if (!b) { if (v?.seen) teardown(); return; } // a warmed view waits for her
-    if (!v) { v = build(); for (const a of v.arms) resetArm(a); }
+    if (!v) { v = build(); for (const a of v.arms) resetArm(a); if (bossMeshReady()) v.mesh = attachBossMesh(v.root); }
     if (v.done) return;
 
     const pp = playerPos(game);
@@ -836,6 +839,7 @@ export function createBossView(scene) {
     v.rimRoot.position.copy(v.root.position);
     v.rimRoot.rotation.y = v.root.rotation.y;
     v.body.scale.y = scaleY;
+    if (v.mesh) v.mesh.update({ state: b.state, attack: b.attack, lastAttack: v.lastAttack, phase, t: b.t, windup: b.windup, sweepT: v.sweepT, staggerT: v.staggerT, dyingT: v.dyingT }, dt);
     v.body.rotation.z = Math.sin(v.t * 0.7) * 0.02;
     v.body.position.y = Math.sin(v.t * 0.9) * 0.06;
 
@@ -959,7 +963,7 @@ export function createBossView(scene) {
       const wy = world[1] + yOff + sink;
       const wz = world[2] - fwd[2] * HEART_SINK;
       h.group.position.set(wx, wy, wz);
-      h.group.scale.y = scaleY;
+      h.group.scale.set(HEART_SCALE, HEART_SCALE * scaleY, HEART_SCALE); // smaller: the mesh's hearts sit 0.7 m apart
 
       const dead = hp <= 0;
       if (dead) {
@@ -969,9 +973,9 @@ export function createBossView(scene) {
         h.ring.scale.setScalar(1.15);
       } else {
         const pulse = 0.5 + 0.5 * Math.sin(v.t * pulseSpeed * Math.PI * 2 + i);
-        h.mat.emissiveIntensity = 2 + 3 * pulse;                 // 2-5, pulsing
+        h.mat.emissiveIntensity = 1.0 + 1.2 * pulse;               // pulsing; dimmer than before so the hearts do not read as eyes
         h.core.scale.setScalar(1 + 0.10 * pulse);
-        h.light.intensity = 4 * (1 + flare * 0.5);
+        h.light.intensity = 2.2 * (1 + flare * 0.5);
         h.ring.scale.setScalar(1 + (h.pulse > 0 ? h.pulse * 1.2 : 0));
         if (game.weak?.open === src.id) { // weak point: swells and burns white-hot (core/weak.js)
           const beat = 0.5 + 0.5 * Math.sin(v.t * 22);
@@ -1009,7 +1013,7 @@ export function createBossView(scene) {
 
   // loading: build her and draw her once, so her rising does not stop to compile
   function warm(draw) {
-    if (!v) { v = build(); for (const a of v.arms) resetArm(a); }
+    if (!v) { v = build(); for (const a of v.arms) resetArm(a); if (bossMeshReady()) v.mesh = attachBossMesh(v.root); }
     draw([v.root, v.heartGroup, v.mist]);
     v.root.visible = v.heartGroup.visible = v.mist.visible = false;
     v.rim.intensity = 0;

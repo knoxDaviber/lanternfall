@@ -25,6 +25,7 @@ import { add, dist, len, norm, scale, sub } from './vec.js';
 import { makeRail } from './rail.js';
 import { ENEMY_TYPES } from './enemies.js';
 import { floorAt, fixSpawn, isFree, segmentBlocked } from './layout.js';
+import { planEntry } from './entry.js';
 
 const DEG = Math.PI / 180;
 const EPS = 1e-9;
@@ -191,14 +192,40 @@ function doorSpawn(s, track, layout) {
   const right = norm(cross(dir, UP));
   const side = Math.sign(s.door);
   const at = (off) => add(pos, scale(right, side * off));
-  const door = { pos: at(layout.halfWidth - 0.15), face: [-side * right[0], -side * right[2]] };
+  const door = { pos: at(layout.halfWidth - 0.15), face: [-side * right[0], -side * right[2]], side };
   if (!layout.doors.some((d) => dist(d.pos, door.pos) < 1)) layout.doors.push(door);
   return at(layout.halfWidth - 0.6);
 }
 
+const OPEN_ENTRY = 16; // metres of dark walked before an open-set Hollow reaches its spot
+
+/** A walking Hollow in a corridor comes out of a side doorway instead of appearing where it fights from. */
+function addEntry(out, s, j, origin, ahead, layout, track, doors) {
+  if (!layout.halfWidth && ['hollow', 'shade', 'foreman'].includes(out.type) && !(out.path || s.prey || s.escort || s.safe || num(s.at && s.at[1]))) {
+    // open set (chapel, cavern): no walls, so it walks in out of the dark beyond its spot
+    const d = norm([out.pos[0] - origin[0], 0, out.pos[2] - origin[2]]);
+    const from = add(out.pos, scale(d, OPEN_ENTRY)), mouth = add(out.pos, scale(d, 0.5));
+    out.entry = [from, mouth];
+    out.delay = Math.max(0, out.delay - (OPEN_ENTRY + 0.5) / ((ENEMY_TYPES[out.type].speed || 1) * 0.55));
+    return;
+  }
+  if (!layout.halfWidth || out.type !== 'hollow' || out.path || s.prey || s.escort || s.safe || num(s.at && s.at[1])) return;
+  const { from, mouth, door, isNew } = planEntry({
+    pos: out.pos, origin, ahead, halfWidth: layout.halfWidth, doors, tie: j % 2 ? 1 : -1,
+    along: (a) => alongTrack(track.points, track.index, a),
+    ...(s.door ? { side: Math.sign(s.door), doorA: num(s.at && s.at[2]) } : {}),
+  });
+  if (isNew) doors.push(door); // door.a is measured from this stop, so only this stop may share it
+  if (isNew && !layout.doors.some((d) => dist(d.pos, door.pos) < 1)) layout.doors.push(door);
+  out.entry = [from, mouth];
+  // it sets off early by the length of the way in (walked in lantern light, so slowed), to arrive on the chapter's timing
+  out.delay = Math.max(0, out.delay - (dist(from, mouth) + dist(mouth, out.pos)) / (ENEMY_TYPES.hollow.speed * 0.55));
+}
+
 function compileSpawns(spawns, origin, ahead, layout, view, track) {
   if (!Array.isArray(spawns)) return [];
-  return spawns.map((s) => {
+  const doors = [];
+  return spawns.map((s, j) => {
     const out = {
       type: s && s.type,
       pos: s && s.door && layout.halfWidth ? doorSpawn(s, track, layout)
@@ -208,11 +235,13 @@ function compileSpawns(spawns, origin, ahead, layout, view, track) {
     };
     for (const k of ['safe', 'tell', 'escort', 'prey']) if (s?.[k] !== undefined) out[k] = s[k];
     const lost = s && (s.path || s.door) ? 0 : lostTime(out.type, origin, localToWorld(origin, ahead, (s && s.at) || [0, 0, 0]), out.pos);
-    out.delay += lost;
     if (Array.isArray(s.path)) {
       out.path = s.path.map((p) => localToWorld(origin, ahead, squeeze(p, layout.halfWidth))); // cross inside the lane
     }
     if (s && s.count !== undefined && s.count !== null) out.count = num(s.count, 1);
+    // Chapter delays were tuned while an enemy also stood on stage for its delay a second time; doubling keeps
+    // that timing now that it appears only when it acts.
+    out.delay = 2 * (out.delay + lost);
     if (s && s.stagger !== undefined && s.stagger !== null) out.stagger = num(s.stagger);
     if (s && s.door && layout.halfWidth) {
       out.spread = [0, 0, 0]; // one after another through the same door
@@ -228,6 +257,8 @@ function compileSpawns(spawns, origin, ahead, layout, view, track) {
       // Same basis, no origin: `spread` is an offset, not a position.
       out.spread = localToWorld([0, 0, 0], ahead, s.spread);
     }
+    if (out.count > 1) out.stagger = 2 * (out.stagger ?? 0.4); // as the delay above
+    addEntry(out, s, j, origin, ahead, layout, track, doors);
     return out;
   });
 }
@@ -254,6 +285,13 @@ function beamSpots(stops, total) {
  * `def.set` is an authoring hint only and is NOT part of the level contract, so it
  * is read only for the corridor width. Stops come out in track order with strictly ascending u.
  */
+/** P4-12: `def.flank = n` adds n Hollows from a side doorway to every later stop that already has Hollows (alternating sides). */
+export function withFlank(spawns, n, index, clock) {
+  if (!n || index < 2 || !(spawns || []).some((x) => x.type === 'hollow')) return spawns;
+  const side = index % 2 ? 1 : -1;
+  return [...spawns, { type: 'hollow', door: side, at: [0, 0, 6 + (index % 3) * 2], delay: Math.max(2, (clock || 30) * 0.3), count: n, stagger: 1.4 }];
+}
+
 export function compileChapter(def) {
   if (!def || typeof def !== 'object') {
     throw new Error('compileChapter: def must be an object');
@@ -295,7 +333,7 @@ export function compileChapter(def) {
       u,
       lookAt: localToWorld(frame.origin, frame.ahead, look),
       clock: num(sdef.clock), // Assumption: a missing clock means 0 (no time pressure)
-      spawns: compileSpawns(sdef.spawns, frame.origin, frame.ahead, layout, view, { points, index: sp.index }),
+      spawns: compileSpawns(layout.halfWidth ? withFlank(sdef.spawns, def.flank, stops.length, sdef.clock) : sdef.spawns, frame.origin, frame.ahead, layout, view, { points, index: sp.index }),
     };
     const braziers = compileBraziers(sdef.braziers, frame.origin, frame.ahead, layout.halfWidth);
     if (braziers) stop.braziers = braziers;
@@ -327,6 +365,8 @@ export function compileChapter(def) {
     id: def.id,
     name: def.name,
     outdoor: Boolean(def.outdoor),
+    dmgScale: def.dmgScale ?? 1,
+    dropScale: def.dropScale ?? 1, // P4-12: per-chapter oil-drop size, the knob of the oil curve
     speed: num(def.speed),
     points,
     layout,

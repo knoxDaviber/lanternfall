@@ -6,7 +6,8 @@ const kindTable = {
   timber:  { file: 'timber.jpg',  metres: 1.4, amount: 0.8,  gain: 0.8,  desat: 0.5, turn: true },
   plaster: { file: 'plaster.jpg', metres: 2.0, amount: 0.85,  gain: 0.85, desat: 0.5 },
   cloth:   { file: 'cloth.jpg' },
-  skin:    { file: 'skin.jpg' }
+  skin:    { file: 'skin.jpg' },
+  leather: { file: 'leather.jpg' }
 };
 
 const samplerCache = {};

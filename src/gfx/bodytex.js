@@ -2,7 +2,8 @@ import { getSharedSampler } from './grimetex.js';
 
 const bodyTable = {
   cloth: { metres: 0.4, amount: 0.7, gain: 1.0, desat: 0.5 },
-  skin:  { metres: 0.35, amount: 0.5, gain: 0.9, desat: 0.65 }
+  skin:  { metres: 0.35, amount: 0.5, gain: 0.9, desat: 0.65 },
+  leather: { metres: 0.14, amount: 1.0, gain: 1.15, desat: 0.3 }
 };
 
 export function applyBodyTex(material, kind) {

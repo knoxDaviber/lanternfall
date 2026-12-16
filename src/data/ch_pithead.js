@@ -39,6 +39,7 @@ export default {
   subtitle: 'The colliery yard, half past midnight',
   set: 'town',
   outdoor: true,
+  flank: 1,
   dark: [0, 0.2], // 0 open sky .. 1 the deep: shorter light, faster burn
   speed: 4.5,
 

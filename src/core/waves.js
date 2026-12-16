@@ -42,7 +42,9 @@ export function startStop(dir, stopIndex) {
     ...dir,
     stopIndex,
     t: 0,
-    pending: expandSpawns(stop.spawns || [], stopIndex),
+    // latecomers from the last stop are still on their way
+    pending: (dir.pending || []).map((d) => ({ ...d, delay: d.delay - dir.t, late: true }))
+      .concat(expandSpawns(stop.spawns || [], stopIndex)),
     alive: [],
     timeLeft: stop.clock || 0,
   };
@@ -71,7 +73,9 @@ export function onEnemyRemoved(dir, id) {
 }
 
 export function stopCleared(dir) {
-  return dir.pending.length === 0 && dir.alive.length === 0;
+  // Moths and passers-by hold a stop only up to half their delay (the chapter's number, see levelgen) and
+  // arrive later on their own; an escort holds it until it is there.
+  return dir.alive.length === 0 && dir.pending.every((d) => NON_COUNTING.has(d.type) && !d.escort && (d.late || dir.t >= d.delay / 2));
 }
 
 export function stopTimedOut(dir) {

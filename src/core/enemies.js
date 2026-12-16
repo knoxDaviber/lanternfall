@@ -25,14 +25,17 @@ const FAR_PATIENCE = 6;
 const FAR_SPEED = 1.2;
 /** Waypoint arrival tolerance for the lamplighter's scripted path. */
 const WAYPOINT_EPS = 0.05;
+/** P4-12/P4-3: a resting Wailer slides this far to the side of its home spot, alternating sides each spit (never stands still). */
+const PERCH_OFFSET = 2.5;
+const PERCH_SPEED = 1.1;
 
 /**
  * Exact type table from the spec. `reach`/`windup`/`recover` are ground melee
  * timings; wailers never move so they have no speed.
  */
 export const ENEMY_TYPES = {
-  hollow: { hp: 2, speed: 1.4, reach: 1.6, windup: 0.6, recover: 0.9, dmg: 10, drop: 0.7, dropSize: 10 },
-  lurker: { hp: 1, speed: 3.0, reach: 1.6, windup: 0.55, recover: 0.7, dmg: 8, drop: 0.5, dropSize: 10 },
+  hollow: { hp: 2, speed: 2.4, reach: 1.6, windup: 0.6, recover: 0.9, dmg: 10, drop: 0.7, dropSize: 10 },
+  lurker: { hp: 1, speed: 4.0, reach: 1.6, windup: 0.55, recover: 0.7, dmg: 8, drop: 0.5, dropSize: 10 },
   wailer: { hp: 3, inhale: 1.0, rest: 4.5, drop: 1, dropSize: 25 },
   // hangs on the side of the cart and takes lamp oil, then drops off; shoot it or flare it first
   grabber: { hp: 2, windup: 2.6, dmg: 14, drop: 1, dropSize: 10 },
@@ -41,7 +44,7 @@ export const ENEMY_TYPES = {
   lamplighter: { hp: 1, speed: 1.2, drop: 0, dropSize: 0 },
   // claude: the Foreman carries a lit lamp (a lit zone that slows nearby hollows); shoot the lamp and he rushes.
   // claude: the Shade: moves only in the dark, freezes in light, and can only be hurt while lit.
-  shade: { hp: 3, speed: 2.6, reach: 1.5, windup: 0.5, recover: 0.8, dmg: 10, drop: 0.6, dropSize: 15 },
+  shade: { hp: 3, speed: 3.2, reach: 1.5, windup: 0.5, recover: 0.8, dmg: 10, drop: 0.6, dropSize: 15 },
   foreman: { hp: 10, speed: 0.9, reach: 1.9, windup: 0.8, recover: 1.0, dmg: 18, drop: 1, dropSize: 40, lampRadius: 5 },
 };
 
@@ -59,10 +62,10 @@ function idPhase(id) {
   return h * 0.017;
 }
 
-/** Ground-plane speed multiplier: lit 0.6, dark 1.0, dark + guttering 1.8. */
+/** Ground-plane speed multiplier: lit 0.55, dark 1.0, dark + guttering 1.5. */
 function speedMul(lit, guttering) {
-  if (lit) return 0.6;
-  return guttering ? 1.8 : 1.0;
+  if (lit) return 0.55;
+  return guttering ? 1.5 : 1.0;
 }
 
 /** Horizontal (x/z) distance between two points. */
@@ -108,7 +111,9 @@ function creep(n, world, playerPos, dt) {
  */
 export function spawnEnemy(id, type, def) {
   const d = typeDef(type);
-  const pos = (def && def.pos) ? [def.pos[0], def.pos[1], def.pos[2]] : [0, 0, 0];
+  let pos = (def && def.pos) ? [def.pos[0], def.pos[1], def.pos[2]] : [0, 0, 0];
+  let path = def && def.path;
+  if (def && def.entry) { path = [def.entry[1], pos]; pos = [...def.entry[0]]; } // in through a doorway first
   return {
     id,
     type,
@@ -118,7 +123,7 @@ export function spawnEnemy(id, type, def) {
     t: 0,
     def: {
       pos: [pos[0], pos[1], pos[2]],
-      path: def && def.path ? def.path.map((p) => [p[0], p[1], p[2]]) : null,
+      path: path ? path.map((p) => [p[0], p[1], p[2]]) : null,
       delay: def && typeof def.delay === 'number' ? def.delay : 0,
       groundY: def && typeof def.groundY === 'number' ? def.groundY : null, // claude: floor height at the stop
       // quickdraw / escort flags (quickdraw.js, escort.js)
@@ -177,15 +182,20 @@ export function updateEnemy(e, dt, world) {
 
     case 'approach': {
       const speed = (def.speed || 0) * (n.type === 'foreman' ? (n.lampBroken ? 2.4 : 0.8) : n.type === 'shade' ? (n.lit ? 0 : (guttering ? 1.4 : 1)) : speedMul(n.lit, guttering));
-      const d = groundDist(n.pos, playerPos);
-      if (d <= (def.reach || 1.6)) {
+      const goal = e.def?.path?.[n.wp || 0]; // still on the way in
+      const to0 = goal || playerPos;
+      const d = groundDist(n.pos, to0);
+      if (goal && d <= Math.max(speed * dt, 0.1)) {
+        n.wp = (n.wp || 0) + 1;
+        n.t = t;
+      } else if (!goal && d <= (def.reach || 1.6)) {
         n.state = 'windup';
         n.t = 0;
         n.windup = 0;
       } else if (d > 1e-6) {
         // round crates and rubble when the world knows about them, else straight at the player
-        const to = world.steer && world.steer(n.pos, playerPos, speed, dt);
-        const step = to ? sub(to, n.pos) : scale(norm([playerPos[0] - n.pos[0], 0, playerPos[2] - n.pos[2]]), speed * dt);
+        const to = world.steer && world.steer(n.pos, to0, speed, dt);
+        const step = to ? sub(to, n.pos) : scale(norm([to0[0] - n.pos[0], 0, to0[2] - n.pos[2]]), speed * dt);
         // claude: settle onto the floor: lurkers drop from ceilings fast, hollows rise out of water slowly
         let y = n.pos[1];
         const gy = world.floorAt ? world.floorAt(n.pos[0], n.pos[2]) : e.def && e.def.groundY;
@@ -236,8 +246,9 @@ export function updateEnemy(e, dt, world) {
 
     case 'stagger': {
       if (t >= STAGGER_TIME) {
-        n.state = n.type === 'grabber' ? 'windup' : 'approach';
-        n.t = 0;
+        n.state = n.type === 'grabber' ? 'windup' : n.type === 'wailer' ? 'rest' : 'approach'; // a hurt Wailer used to 'approach' at speed 0 and stand forever
+        n.t = n.type === "wailer" ? -2 : 0; // a hit also buys two seconds
+        if (n.type === 'wailer') { n.home = n.home || [n.pos[0], n.pos[1], n.pos[2]]; n.side = n.side || 1; }
         n.windup = 0;
       } else {
         n.t = t;
@@ -254,6 +265,8 @@ export function updateEnemy(e, dt, world) {
         n.state = 'rest';
         n.t = 0;
         n.windup = 0;
+        n.home = n.home || [n.pos[0], n.pos[1], n.pos[2]];
+        n.side = n.side === 1 ? -1 : 1;
       } else {
         n.t = t;
       }
@@ -262,6 +275,17 @@ export function updateEnemy(e, dt, world) {
 
     case 'rest': {
       creep(n, w, playerPos, dt);
+      if (n.home) { // glide to the other perch
+        const lat = lateral(norm([playerPos[0] - n.home[0], 0, playerPos[2] - n.home[2]]));
+        const off = PERCH_OFFSET * n.side - ((n.pos[0] - n.home[0]) * lat[0] + (n.pos[2] - n.home[2]) * lat[2]); // sideways only: creep owns depth
+        const goal = [n.pos[0] + lat[0] * off, n.pos[1], n.pos[2] + lat[2] * off];
+        const d = groundDist(n.pos, goal);
+        if (d < 0.05) n.side = -n.side; // arrived: sway back, never stand
+        else {
+          const k = Math.min(1, PERCH_SPEED * dt / d); // constant speed, so it keeps moving the whole rest
+          n.pos = [n.pos[0] + (goal[0] - n.pos[0]) * k, n.pos[1], n.pos[2] + (goal[2] - n.pos[2]) * k];
+        }
+      }
       if (t >= (def.rest || 2.0)) {
         n.state = 'inhale';
         n.t = 0;

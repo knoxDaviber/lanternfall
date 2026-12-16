@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import * as G from '../core/game.js';
 import { classifyShot } from '../ui/feedback.js';
 import { shotNote } from '../ui/shotnote.js';
+import { bakeSkinned } from './skinbake.js';
 
 export function createShooter(ctx) {
   const { mouse, input, camera, audio, fb, dispatch, refuse } = ctx;
@@ -14,7 +15,8 @@ export function createShooter(ctx) {
   // What the player sees counts, not only the hit proxies: an enemy's visible meshes are shootable too
   // (playtest: whole Hollows shot without a hit). Proxies still decide the zone, so a ray through the
   // head proxy anywhere along the creature is a headshot. Skinned meshes are posed into a world-space
-  // copy once per trigger pull (raycasting the skinned mesh itself costs ~20 ms a ray).
+  // copy once per trigger pull (raycasting the skinned mesh itself costs ~20 ms a ray), and only those
+  // the ray passes close to.
   const HEAD_R = 0.17; // unskinned enemies: the whole visible head counts, not only the mesh inside it
   // skinned: the struck skin itself says whether it is skull (weighted to the head bone)
   function onSkull(h) {
@@ -24,12 +26,11 @@ export function createShooter(ctx) {
     return w > 0.5;
   }
   let baked = new Map(), bakedAt = 0;
-  const _v = new THREE.Vector3(), _sph = new THREE.Sphere(), BAKE_MAT = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const _v = new THREE.Vector3(), _sph = new THREE.Sphere(), _low = new THREE.Vector3(), _high = new THREE.Vector3(), BAKE_MAT = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
   function bake(m) {
     let b = baked.get(m);
     if (b) return b;
-    const pos = m.geometry.attributes.position, arr = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) { m.getVertexPosition(i, _v); _v.applyMatrix4(m.matrixWorld); _v.toArray(arr, i * 3); }
+    const arr = bakeSkinned(m);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
     if (m.geometry.index) g.setIndex(m.geometry.index);
@@ -43,7 +44,7 @@ export function createShooter(ctx) {
   const solid = (o) => { const m = Array.isArray(o.material) ? o.material[0] : o.material; return !m || !((m.transparent && m.opacity < 0.2) || (m.isMeshBasicMaterial && m.blending === THREE.AdditiveBlending)); };
   function skins(proxies) {
     // poses are good for one trigger pull; the baked copies are never rendered, so nothing to dispose
-    if (performance.now() - bakedAt > 30) { baked = new Map(); bakedAt = performance.now(); }
+    if (performance.now() - bakedAt > 30) baked = new Map();
     const roots = new Map();
     const listed = new Set(proxies);
     for (const p of proxies) {
@@ -56,23 +57,29 @@ export function createShooter(ctx) {
     for (const [root, id] of roots) {
       _sph.center.setFromMatrixPosition(root.matrixWorld); _sph.radius = 3.3 * root.scale.y; // from the feet: the lamplighter's lantern reaches ~2.9 m
       if (!raycaster.ray.intersectsSphere(_sph)) continue;
+      // posing a skin is the costly part, so it also needs the ray near the body: an upright capsule
+      const s = root.scale.y;
+      _low.copy(_sph.center); _high.copy(_low).y += 2.9 * s;
+      const near = raycaster.ray.distanceSqToSegment(_low, _high) < (1.5 * s) ** 2;
       root.traverse((o) => {
-        if (!o.isMesh || listed.has(o) || !shown(o) || !solid(o)) return;
+        if (!o.isMesh || listed.has(o) || !shown(o) || !solid(o) || (o.isSkinnedMesh && !near)) return;
         const mesh = o.isSkinnedMesh ? bake(o) : o;
         mesh.userData.skinHit = { kind: 'enemy', id, zone: o.userData.hit?.zone };
         out.push(mesh);
       });
     }
+    bakedAt = performance.now(); // counted from the last use, so nine buckshot rays share one pose
     return out;
   }
   const dataOf = (o) => { if (o.userData.skinHit) return o.userData.skinHit; while (o) { if (o.userData?.hit) return o.userData.hit; o = o.parent; } return null; };
 
-  function pick(ndc = mouse.ndc) {
+  // proxiesOnly: the crosshair highlight runs every few frames, so it never poses a skin
+  function pick(ndc = mouse.ndc, proxiesOnly = false) {
     raycaster.setFromCamera(ndc, camera);
     const targets = pickTargets();
-    const hits = raycaster.intersectObjects([...targets, ...skins(targets)], false).sort((a, b) => a.distance - b.distance);
+    const hits = raycaster.intersectObjects(proxiesOnly ? targets : [...targets, ...skins(targets)], false).sort((a, b) => a.distance - b.distance);
     // an unseen enemy proxy only names the zone: it can't take a shot from the body you see (ghost hits)
-    const h = hits.find((x) => x.object.userData.skinHit || x.object.userData.hit?.kind !== 'enemy' || (shown(x.object) && solid(x.object)));
+    const h = hits.find((x) => x.object.userData.skinHit || x.object.userData.hit?.kind !== 'enemy' || (proxiesOnly ? shown(x.object.parent) : shown(x.object) && solid(x.object)));
     if (!h) return { hit: null, point: null, normal: null };
     let data = dataOf(h.object);
     if (data && data.kind === 'enemy') {
@@ -88,6 +95,9 @@ export function createShooter(ctx) {
     const behind = !data ? hits.filter((x) => x.distance > h.distance).map((x) => dataOf(x.object)).find(Boolean) ?? null : null;
     return { hit: data, point: h.point, normal, wall: !data, aim, behind };
   }
+
+  // the 30 ms pose cache is real time; tools that step the game faster than that must drop it before picking
+  pick.forget = () => { bakedAt = -Infinity; };
 
   // Buckshot: a 9-ray spread around the crosshair, resolved as one trigger pull.
   const SPREAD = [[0, 0], [0.04, 0], [-0.04, 0], [0, 0.05], [0, -0.05], [0.03, 0.035], [-0.03, 0.035], [0.03, -0.035], [-0.03, -0.035]];

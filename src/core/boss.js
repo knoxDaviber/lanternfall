@@ -52,9 +52,9 @@ export function makeBoss(pos, rng) {
     dying: false,
     cycle: 0,
     hearts: [
-      { id: 'h0', hp: BOSS.heartHp, offset: [0, 4.2, 0.6] },
-      { id: 'h1', hp: BOSS.heartHp, offset: [-1.6, 3.0, 0.5] },
-      { id: 'h2', hp: BOSS.heartHp, offset: [1.6, 3.0, 0.5] },
+      { id: 'h0', hp: BOSS.heartHp, offset: [0, 4.7, 0.75] },
+      { id: 'h1', hp: BOSS.heartHp, offset: [-0.55, 5.3, 0.75] },
+      { id: 'h2', hp: BOSS.heartHp, offset: [0.55, 5.3, 0.75] },
     ],
   };
 }

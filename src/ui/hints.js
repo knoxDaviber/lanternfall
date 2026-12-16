@@ -15,6 +15,8 @@ const TEXT = {
   boss: 'She is lit from within. Light her hearts and shoot.',
   shells: 'A tin of buckshot. Shoot it, and the next eight shots spread.',
   shade: 'Shades cannot be hurt in the dark. Keep them in the light, then shoot.',
+  seared: 'Your light burns them. Where it smokes, it is slow.',
+  frozen: 'The light has it fast. Shoot now.',
 };
 
 export function createHints(root) {
@@ -46,6 +48,7 @@ export function createHints(root) {
       else if (ev.type === 'stopStart') show(ev.boss ? 'boss' : 'first');
       else if (ev.type === 'killed' && ev.drop) show('drop');
       else if (ev.type === 'spit') show('spit');
+      else if (ev.type === 'caught') show(ev.kind === 'frozen' ? 'frozen' : 'seared');
       else if (ev.type === 'spawn' && ev.enemyType === 'lamplighter') show('ghost');
       else if (ev.type === 'spawn' && ev.enemyType === 'moth') show('moth');
       else if (ev.type === 'spawn' && ev.enemyType === 'foreman') show('foreman');

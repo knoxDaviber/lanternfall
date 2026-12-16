@@ -586,6 +586,31 @@ export function createViewmodel(camera) {
     if (modelCyl) modelCyl.rotation.z = drum.rotation.y; // Blender Y (cylinder axis) becomes glTF Z
   }
 
+  // P4-9: Blender-built gloved hands (assets/src/view_hands.py) replace the primitive palms, fingers and forearms
+  const matSleeve = keep(applyBodyTex(std(0x2d2a28, { roughness: 1.0 }), 'cloth'));
+  const matLeather = keep(applyBodyTex(std(0x6e5640, { roughness: 0.7 }), 'leather')); // lighter than the old glove: it has to read against the dark gun
+  const handModels = [];
+  const fitHand = (file, holder, oldKids, pos, rot) => import('three/addons/loaders/GLTFLoader.js')
+    .then(({ GLTFLoader }) => new GLTFLoader().loadAsync(file))
+    .then((g) => {
+      const model = g.scene;
+      model.position.set(...pos);
+      if (rot) model.rotation.set(...rot);
+      model.traverse((o) => {
+        if (!o.isMesh) return;
+        o.renderOrder = 10; o.frustumCulled = false;
+        const n = o.material?.name;
+        if (n === 'GLOVE') o.material = matLeather; else if (n === 'SLEEVE') o.material = matSleeve;
+        else if (n === 'BRASS') o.material = matBrass;
+      });
+      for (const k of oldKids) k.visible = false;
+      holder.add(model);
+      handModels.push(model);
+    })
+    .catch(() => {});
+  fitHand('assets/models/view_hand_l.glb', handL, [palm, thumb, ...handL.children.filter((c) => c !== palm && c !== thumb), forearm], [0.012, 0.043, -0.004]);
+  fitHand('assets/models/view_hand_r.glb', handR, [palmR, thumbR, triggerFinger, forearmR, ...handR.children.filter((c) => c.isMesh)], [0, -0.01, 0.008], [-0.534, 0, 0]); // the grip leans back 30 degrees
+
   // loading: draw the flash once so its shader is ready before the first shot
   const warm = (on) => { flash.visible = on; };
   return { update: updateWithModel, onEvent, lanternLight, setHand, setCalm, warm };

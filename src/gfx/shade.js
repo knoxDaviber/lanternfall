@@ -8,6 +8,7 @@
 // displacing its own vertices from a stored pristine copy.
 
 import { applyRim } from './rim.js';
+import { shadePose } from './shadepose.js';
 
 let _bodyGeo = null;      // LatheGeometry(20 profile pts, 24 radial segs) — sheared +Z
 let _tendrilGeo = null;   // CylinderGeometry(0.05 -> 0.01, unit height), top at origin
@@ -248,7 +249,10 @@ export function animateShade(a, enemy, dt) {
   anim._c.copy(anim._cUnlit).lerp(anim._cLit, lit);
   mat.color.copy(anim._c);
   mat.opacity = 0.78 + 0.2 * lit;
-  anim.rim[0] = 0.22 * lit; anim.rim[1] = 0.27 * lit; anim.rim[2] = 0.38 * lit;
+  // caught: a crackling ember edge says "held, and now it can be hurt"
+  const crackle = lit * (1 + 0.35 * Math.sin(t * 31 + phase) * Math.sin(t * 13));
+  // unlit: a cold soot-grey edge keeps the column readable against black at 8-20 m; lit: the ember edge
+  anim.rim[0] = 0.3 * unlit + 1.15 * crackle; anim.rim[1] = 0.32 * unlit + 0.38 * crackle; anim.rim[2] = 0.36 * unlit + 0.07 * crackle;
 
   // --- skirt rings: same colour, opacity scaled by the lit blend ---
   for (let i = 0; i < anim.skirts.length; i++) {
@@ -257,23 +261,22 @@ export function animateShade(a, enemy, dt) {
     sk.mesh.material.opacity = sk.baseOpacity * (0.85 + 0.3 * lit);
   }
 
-  // --- column lean: 15° toward +Z when moving (a.speed > 0.3) ---
-  const moving = speed > 0.3 ? 1 : 0;
-  anim.lean += (moving * (15 * Math.PI / 180) - anim.lean) * Math.min(1, dt * 6);
-  anim.stream += (moving - anim.stream) * Math.min(1, dt * 6);
-  a.group.rotation.x = anim.lean; // +X rotation tips the column toward +Z
+  // --- own motion (shadepose.js): glides and stretches, rears back to coil, snaps forward to strike; frozen when lit ---
+  const P = shadePose({ state: enemy.state, windup: enemy.windup || 0, rt: enemy.t || 0, speed, t, phase, lit });
+  const kk = Math.min(1, dt * (enemy.state === 'recover' ? 30 : 8)); // the strike snaps, the rest eases
+  const S = anim.pose || (anim.pose = { ...P });
+  for (const key in P) S[key] += (P[key] - S[key]) * kk;
+  anim.lean = S.lean; anim.stream = 0;
+  a.group.rotation.x = S.lean;
+  const wide = 1 + 0.5 * Math.min(1, enemy.windup || 0) * (enemy.state === 'windup' ? 1 : 0); // the coil swells: readable from the front
+  a.group.scale.set(S.scaleXZ * wide, S.scaleY, S.scaleXZ * wide);
+  for (let i = 0; i < anim.skirts.length; i++) anim.skirts[i].mesh.scale.x = anim.skirts[i].mesh.scale.z = SKIRTS[i][1] * (1 + 0.35 * S.skirtFlare);
 
   // --- group tremble when lit: tiny high-frequency jitter (±0.01 m) ---
-  if (lit > 0.001) {
-    const j = lit * 0.01;
-    a.group.position.x = Math.sin(t * 53.0 + phase) * j;
-    a.group.position.y = Math.sin(t * 61.0 + phase * 1.7) * j;
-    a.group.position.z = Math.sin(t * 47.0 + phase * 2.3) * j;
-  } else {
-    a.group.position.x = 0;
-    a.group.position.y = 0;
-    a.group.position.z = 0;
-  }
+  const j = lit * 0.01;
+  a.group.position.x = S.swayX + (lit > 0.001 ? Math.sin(t * 53.0 + phase) * j : 0);
+  a.group.position.y = S.bobY + (lit > 0.001 ? Math.sin(t * 61.0 + phase * 1.7) * j : 0);
+  a.group.position.z = lit > 0.001 ? Math.sin(t * 47.0 + phase * 2.3) * j : 0;
 
   // --- body wavering: displace the lathe vertices from the pristine copy ---
   // While lit the clock stops, so the offsets freeze at their last values.
@@ -317,7 +320,7 @@ export function animateShade(a, enemy, dt) {
     const swayX = Math.sin(p) * 0.12 * unlit;
     const swayZ = Math.cos(p * 0.7) * 0.10 * unlit;
     // stream backward (-Z) when moving; lift forward (+Z) during windup
-    const streamZ = -anim.stream * 0.9 + windup * 1.1;
+    const streamZ = S.tendrilLift;
     td.mesh.rotation.x = td.baseTiltX + swayX + streamZ;
     td.mesh.rotation.z = td.baseTiltZ + swayZ;
   }

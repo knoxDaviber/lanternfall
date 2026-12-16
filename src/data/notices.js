@@ -61,7 +61,7 @@ export const NOTICES = {
     heading: 'OIL ISSUED, UNDERGROUND GALLERIES',
     lines: [
       'Monday. 4 gallons. 12 men. All accounted for.',
-      'Tuesday. 4 gallons. 11 men. Two off sick.',
+      'Tuesday. 4 gallons. 11 men. One off sick.',
       'Wednesday. 6 gallons. 9 men. No answer for the third.',
       'Thursday. 2 gallons. 4 men. The last hand is not the clerk\u2019s.',
       'Friday. No oil left. No men left to issue it to.',

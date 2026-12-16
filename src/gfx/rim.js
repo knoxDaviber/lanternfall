@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 export function applyRim(material, { color = [0.35, 0.45, 0.65], strength = 0.12, power = 3 } = {}) {
+  (material.userData ||= {}).rim = { color, base: [...color], strength }; // so the light tells can recolour the edge
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uRimColor = { value: color };
     shader.uniforms.uRimStrength = { value: strength };

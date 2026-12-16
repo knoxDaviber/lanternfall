@@ -13,6 +13,7 @@
 //    dropped (per-actor 5–12° roll).
 //  * red exists ONLY in the eyes; body emissive solely for the 0.08 s hurt flash.
 //  * every actor owns cloned materials (body, eye, mouth, cloth) so states never bleed.
+import { floorAt } from '../core/layout.js';
 import * as THREE from 'three';
 import { applyRim } from './rim.js';
 import { JOLT, HITSTOP, joltCurve } from './jolt.js';
@@ -135,8 +136,8 @@ let SKIN = { // claude: let, so preloadParts() can swap in the Blender-built sku
 // Call once before any actor is built; on failure the primitives stay.
 export async function preloadParts() {
   // the skinned enemies (assets/models/<kind>.glb); on failure the primitive kit below stays in use
-  // lurker.glb is built but off: art-judge 6/10, pass is 8. Add 'lurker' here to switch it on.
-  for (const k of ['hollow', 'wailer']) try { await preloadSkinned(k); } catch (e) { console.warn(`skinned ${k} not loaded`, e); }
+  // judged models only: art-judge and anim-judge pass at 7/10, 8 is the goal
+  for (const k of ['hollow', 'grabber', 'duelist', 'wailer', 'lurker', 'foreman', 'lamplighter', 'moth']) try { await preloadSkinned(k); } catch (e) { console.warn(`skinned ${k} not loaded`, e); }
   const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
   const loader = new GLTFLoader();
   const geo = async (name) => {
@@ -798,7 +799,7 @@ function glowSprite(color) {
 }
 const skinnedOr = (kind, fallback) => (id) => skinnedReady(kind) ? buildSkinned(kind, { eyePair, eyeMat, glow: glowSprite, rand: mulberry32(hashId(id)) }, id) : fallback(id);
 const skinned = skinnedOr('hollow', buildHollow);
-const BUILDERS = { hollow: skinned, grabber: skinned, duelist: skinned, lurker: buildLurker, wailer: skinnedOr('wailer', buildWailer), moth: buildMoth, lamplighter: buildLamplighter, foreman: buildForeman,
+const BUILDERS = { hollow: skinned, grabber: skinnedOr('grabber', skinned), duelist: skinnedOr('duelist', skinned), lurker: buildLurker, wailer: skinnedOr('wailer', buildWailer), moth: skinnedOr('moth', buildMoth), lamplighter: skinnedOr('lamplighter', buildLamplighter), foreman: skinnedOr('foreman', buildForeman),
   shade: (id) => buildShade({ THREE, part, eyePair, eyeMat }, id),
   // claude: the spider-like crawler (lurker.js) replaces the biped-kit lurker
   lurker: skinnedOr('lurker', (id) => buildCrawler({ THREE, part, eyePair, eyeMat, bodyMat, skull: SKIN.head, limb: crawlerLimb() }, id)) };
@@ -855,6 +856,8 @@ export function createActors(scene) {
     dying.delete(a.id);
   }
 
+  const BURN = [1.3, 0.42, 0.06];
+
   // --- lit / eye blending ---
   function updateLit(a, enemy, dt) {
     const target = enemy.lit ? 1 : 0;
@@ -871,6 +874,15 @@ export function createActors(scene) {
         m.emissiveIntensity = 1;
       } else if (m.emissive) {
         m.emissive.setRGB(0, 0, 0); m.emissiveIntensity = 0;
+      }
+    }
+    // light is holding a Hollow or a Lurker back: its edge burns orange (a Shade does its own, shade.js)
+    if (enemy.type === 'hollow' || enemy.type === 'lurker') {
+      const flicker = 1 + 0.25 * Math.sin(a.animT * 23 + a.phase) * Math.sin(a.animT * 9);
+      for (const m of a.mats) {
+        const rim = m.userData.rim;
+        if (!rim) continue;
+        for (let i = 0; i < 3; i++) rim.color[i] = rim.base[i] * (1 - lit01) + BURN[i] * (lit01 * flicker / rim.strength);
       }
     }
     // eyes: the only red. faint x1.2 unlit, bright x4 lit, x8 + scale 1.6 in windup
@@ -976,7 +988,15 @@ export function createActors(scene) {
     const st = enemy.state, w = enemy.windup || 0;
     a.animT += dt * (a.speed > 2 ? 1.6 : 1);
     const A = a.anim;
-    if (A.kind === 'skinned') { animateSkinned(a, enemy, dt); return; }
+    if (A.kind === 'skinned') {
+      animateSkinned(a, enemy, dt);
+      if (A.lamp) { // foreman: the lamp flickers, then goes out for good when it breaks
+        const L = A.lamp, t = a.animT + a.phase;
+        if (enemy.lampBroken) { L.light.intensity = 0; L.glow.visible = false; if (L.mat) { L.mat.color.setScalar(0.18); L.mat.emissiveIntensity = 0; } for (const m of a.eyeMats) m.color.copy(EYE).multiplyScalar(6); for (const e of a.eyes) e.scale.setScalar(1.4); }
+        else { const fl = 0.85 + Math.sin(t * 17) * 0.12 + Math.sin(t * 6.3) * 0.05; L.light.intensity = L.base * fl; L.glow.material.opacity = 0.6 * fl; }
+      }
+      return;
+    }
     if (a.type === 'shade') { animateShade(a, enemy, dt); return; }
     if (a.type === 'lurker') { animateLurker(a, enemy, dt); return; }
     if (A.kind === 'biped' || a.type === 'hollow' || a.type === 'lurker' || a.type === 'wailer') {
@@ -1176,6 +1196,11 @@ export function createActors(scene) {
       const a = actors.get(ev.id);
       if (a) {
         a.dying = true; a.dieT = 0; a.fading = false;
+        // killed mid-drop or mid-slope: the body lies on the floor under it, not where it was last settled (P4-11)
+        if (game?.level && ['hollow', 'lurker', 'grabber', 'duelist'].includes(a.type)) {
+          const fy = floorAt(game.level.layout || { floor: game.level.points }, a.group.position.x, a.group.position.z);
+          if (Number.isFinite(fy) && fy < a.baseY) a.baseY = fy;
+        }
         if (a.anim && a.anim.kind === 'skinned') killSkinned(a, ev.headshot);
         if (ev.headshot) a.headless = true;
         dying.add(ev.id);

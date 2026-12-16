@@ -8,7 +8,8 @@
 // 'playerDead' requires a master lowpass sweep to 200 Hz. A BiquadFilterNode (masterLP, normally wide
 // open at 20 kHz) is inserted between the two so the sweep can be applied without rewiring the graph.
 
-import { createSampleBank } from './samples.js';
+import { createSampleBank, seamless } from './samples.js';
+import { createMusicPlayer, makeMusic, musicStep } from './music.js';
 
 const MASTER_LEVEL = 0.45; // playtest: 0.8 blasted the player at first launch
 const REVERB_SEND_LEVEL = 0.25;
@@ -34,6 +35,7 @@ const SPACE_DARK = { town: 0.25, mine: 0.75, chapel: 0.7, cavern: 0.55 };
 export function createAudio() {
   let ctx = null;
   let master = null;
+  let sfxLevel = 1; // music bypasses `master`, so this scales effects and voices only
   let volume = 1; // claude: settings volume 0..1
   let muted = false;
   let masterLP = null;
@@ -44,6 +46,7 @@ export function createAudio() {
   let convolver = null;
   let noiseBuf = null;
   let bank = null;
+  let player = null, mix = makeMusic();
   let sampleBus = null;
   let space = 'town';
   let dead = false;
@@ -112,7 +115,7 @@ export function createAudio() {
     ctx = new AC();
 
     master = ctx.createGain();
-    master.gain.value = MASTER_LEVEL * volume;
+    master.gain.value = MASTER_LEVEL * volume * (typeof sfxLevel === 'number' ? sfxLevel : 1);
 
     masterLP = ctx.createBiquadFilter();
     masterLP.type = 'lowpass';
@@ -131,6 +134,8 @@ export function createAudio() {
 
     master.connect(masterLP);
     masterLP.connect(comp);
+    // music skips the master lowpass (the death sting plays while it closes); 3 s crossfade on the loops
+    player = createMusicPlayer(ctx, comp, { prep: (c, b, name) => (name === 'death' ? b : seamless(c, b, 3)) });
     comp.connect(limiter);
     if (!muted) limiter.connect(ctx.destination);
 
@@ -571,28 +576,6 @@ export function createAudio() {
     }
   }
 
-  function spawnMoan(pan) {
-    const t = ctx.currentTime;
-    const p = rand(0.8, 1.25);
-    // breathy noise body
-    const src = noiseSource(0.6);
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = rand(260, 420) * p;
-    bp.Q.value = 2.2;
-    const g = gainNode(0.0001);
-    perc(g.gain, t, 0.09, 0.25, 0.9);
-    src.connect(bp); bp.connect(g);
-    panTo(g, pan);
-    startNoise(src, t, 1.2);
-    src.onended = () => { try { src.disconnect(); bp.disconnect(); g.disconnect(); } catch (e) {} };
-    // low vocal tone
-    tone({
-      t0: t, dur: 1.0, type: 'sine', f0: 96 * p, f1: 78 * p, gain: 0.07, a: 0.25,
-      vib: 5.5, vibDepth: 25, wet: 0.5, filter: { type: 'lowpass', freq: 500, q: 1 }
-    });
-  }
-
   function wailer() {
     if (bank.start('wail', sampleBus, { gain: 0.45, rate: rand(0.9, 1.05) })) return;
     if (!ready()) return;
@@ -615,27 +598,6 @@ export function createAudio() {
     osc.onended = () => { try { osc.disconnect(); f1.disconnect(); f2.disconnect(); g.disconnect(); } catch (e) {} };
   }
 
-  function skitter() {
-    const t = ctx.currentTime;
-    let at = t;
-    for (let i = 0; i < 11; i++) {
-      at += rand(0.02, 0.07);
-      noiseBurst({
-        t0: at, dur: rand(0.004, 0.012), a: 0.0005,
-        type: 'bandpass', freq: rand(1800, 4200), q: 7, gain: rand(0.05, 0.13), wet: 0.15
-      });
-    }
-  }
-
-  function spawn(ev) {
-    const type = ev && ev.enemyType;
-    const pan = rand(-0.8, 0.8);
-    if (type === 'hollow') spawnMoan(pan);
-    else if (type === 'wailer') wailer();
-    else if (type === 'lurker') skitter();
-    // moth, lamplighter and anything unknown: silence
-  }
-
   // something moving where you are not looking: two dry scrapes from that side
   function threat(ev) {
     const t = ctx.currentTime;
@@ -649,6 +611,34 @@ export function createAudio() {
       panTo(g, ev.pan || 0);
       startNoise(src, t + at, 0.22);
     }
+  }
+
+  // one filtered noise sweep from a side: the light tells (sear, let go, rush)
+  function sweep(pan, at, f0, f1, dur, peak, q) {
+    const t = ctx.currentTime + at;
+    const src = noiseSource(0.9);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.Q.value = q;
+    bp.frequency.setValueAtTime(f0, t);
+    bp.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    const g = gainNode(0.0001);
+    perc(g.gain, t, peak, 0.01, dur);
+    src.connect(bp); bp.connect(g);
+    panTo(g, pan);
+    startNoise(src, t, dur + 0.08);
+  }
+  // flesh meeting light: a sizzle that spits
+  function sear(ev) {
+    const pan = ev.pan || 0;
+    sweep(pan, 0, 6500, 3000, 0.45, 0.22, 1.2);
+    for (const at of [0.04, 0.11, 0.16, 0.27]) sweep(pan, at, 4200, 3800, 0.02, 0.3, 6);
+  }
+  // the light loses it: a low intake
+  function unsear(ev) { sweep(ev.pan || 0, 0, 220, 900, 0.35, 0.2, 2); }
+  // the lamp is guttering and it has started to run: a rising shriek
+  function rush(ev) {
+    sweep(ev.pan || 0, 0, 500, 1900, 0.5, 0.35, 9);
+    sweep(ev.pan || 0, 0.02, 760, 2700, 0.45, 0.2, 12);
   }
 
   // the standoff: a church bell, struck once (inharmonic partials, long tail)
@@ -711,7 +701,7 @@ export function createAudio() {
   };
 
   const silent = () => {}; // sample-only sounds
-  const ONE_SHOTS = { threat, duelBell, duelStill: silent, duelFoul: silent, duelWon: silent, escortStart: silent, escortLost: silent, escortSaved: silent, grab: silent, cue: silent, ropeCut: silent, crush: silent, setFail: silent, setSuccess: silent, find: silent, stopGrade: silent, comboStep: silent, comboBroken: silent,
+  const ONE_SHOTS = { sear, unsear, rush, threat, duelBell, duelStill: silent, duelFoul: silent, duelWon: silent, escortStart: silent, escortLost: silent, escortSaved: silent, grab: silent, cue: silent, ropeCut: silent, crush: silent, setFail: silent, setSuccess: silent, find: silent, stopGrade: silent, comboStep: silent, comboBroken: silent,
     ...feedback,
     shot,
     dryFire,
@@ -731,7 +721,8 @@ export function createAudio() {
     stopStart,
     stopClear,
     timeout,
-    spawn,
+    wail: wailer,
+    bossRise: silent, bossSweep: silent, bossStagger: silent, bossDying: silent,
     innocentHit,
     playerDead
     // 'miss' is deliberately absent: silence.
@@ -740,7 +731,8 @@ export function createAudio() {
   // one-shots with a recorded version: event name -> [file, gain]
   const SAMPLED = { grab: ['lurch_breath', 0.9], escortLost: ['lurch_breath', 0.9], cue: ['drag_wood', 0.9], ropeCut: ['rope_snap', 0.8], crush: ['beam_fall', 1], setFail: ['beam_fall', 0.9], setSuccess: ['crumble', 0.5], shot: ['shot', 0.8], reload: ['reload', 1.2], killed: ['crumble', 0.4], spit: ['spit', 0.5], noEffect: ['noeffect', 0.7], freezeHiss: ['freeze_hiss', 0.5], beamWarn: ['drag_wood', 0.8], beamHit: ['beam_fall', 0.9], shutter: ['lurch_breath', 0.6],
     hitFlesh: ['hit_flesh', 0.6], hitCloth: ['hit_cloth', 0.7], wallHit: ['ricochet', 0.45], whizz: ['whizz', 0.45], headshotDing: ['headshot', 0.7],
-    stopGrade: ['stamp', 0.8], find: ['find', 0.7], comboStep: ['combo_step', 0.5], comboBroken: ['combo_break', 0.6] };
+    stopGrade: ['stamp', 0.8], find: ['find', 0.7], comboStep: ['combo_step', 0.5], comboBroken: ['combo_break', 0.6],
+    bossRise: ['boss_rise', 0.9], bossSweep: ['boss_sweep', 0.7], bossStagger: ['boss_hurt', 0.8], bossDying: ['boss_hurt', 0.9] };
   const SAMPLED_LOOPS = { cart: ['cart', 1.5], lantern: ['hiss', 2], rain: ['wind', 2.5], drone: ['drone', 3] };
 
   function buildSampleLoop(file, gain) {
@@ -761,6 +753,12 @@ export function createAudio() {
     } catch (e) {
       /* a bad event must never break the frame */
     }
+  }
+
+  // creature voices: audio/voices.js picks the sound, side and distance; silent until the files have loaded
+  const VOICE_LEVEL = { idle: 0.2, spawn: 0.35, attack: 0.45, hurt: 0.3, death: 0.4 };
+  function voice(c) {
+    if (ready()) bank.start(c.name, sampleBus, { gain: c.gain * VOICE_LEVEL[c.kind], rate: c.rate, pan: c.pan });
   }
 
   // ------------------------------------------------------------- loops
@@ -1021,6 +1019,11 @@ export function createAudio() {
     if (!ctx && !init()) return;
     await bank.ready;
   }
-  function setVolume(v) { volume = v; if (master) master.gain.value = MASTER_LEVEL * v; }
-  return { resume, play, loop, update, setVolume, setMuted, preload, debugPeak, get state() { return ctx ? ctx.state : 'none'; } };
+  function music(input, dt, level) {
+    if (!ctx || dead) return;
+    mix = musicStep(mix, input, dt);
+    player.set(mix, level * volume);
+  }
+  function setVolume(v, sfx = 1) { volume = v; sfxLevel = sfx; if (master) master.gain.value = MASTER_LEVEL * v * sfx; }
+  return { resume, play, voice, music, has: (n) => !!bank?.has(n), loop, update, setVolume, setMuted, preload, debugPeak, get state() { return ctx ? ctx.state : 'none'; } };
 }

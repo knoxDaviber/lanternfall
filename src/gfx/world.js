@@ -786,6 +786,8 @@ export function buildWorld(scene, level, set, opts = {}) {
     // shortcut: a free-standing stone doorway in front of the houses; a door in a real facade needs M9's Blender houses
     for (const x of [-1.3, 1.3]) boxAt(door, M.stone, 0.8, 3.2, 0.22, x, 1.6, -0.04);
     boxAt(door, M.stone, 3.4, 0.5, 0.22, 0, 3.05, -0.05);
+    // a return wall on the near side, so whoever waits behind the door can't be seen from up the road
+    boxAt(door, M.stone, 0.24, 2.9, 1.8, d.side * 1.2, 1.45, -0.9);
   }
   for (const [m, geos] of parts) {
     const mesh = new THREE.Mesh(mergeGeometries(geos), m);

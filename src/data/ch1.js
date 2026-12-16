@@ -26,9 +26,12 @@
 export default {
   id: 'gate',
   name: 'The Town Gate',
-  subtitle: 'Hollowmere, the night the Lamp went out',
+  subtitle: 'Hollowmere, three nights after the Lamp went out',
   set: 'town',
   outdoor: true,
+  flank: 1,
+  dmgScale: 1.5,
+  dropScale: 0.5,
   speed: 4.5,
 
   track: [

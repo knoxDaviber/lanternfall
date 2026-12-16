@@ -236,11 +236,30 @@ export function createScreens(root, handlers) {
       }
       page.appendChild(notice);
 
-      // volume right on the first screen: nobody should have to hunt for it before the first sound
-      const vol = el('div', 'lf-scr-row');
-      vol.appendChild(el('span', 'lf-scr-row-label', 'Volume'));
-      vol.appendChild(slider('volume', [0, 1, 0.05], (typeof h.getSettings === 'function' ? h.getSettings() : {}).volume));
-      page.appendChild(vol);
+      // small speaker button in the corner opens the sliders (Settings has the same rows)
+      const st0 = typeof h.getSettings === 'function' ? h.getSettings() : {};
+      const snd = el('div', 'lf-scr-sound');
+      snd.style.cssText = 'position:absolute;top:1em;right:1em;text-align:right;z-index:5';
+      const btn = el('button', 'lf-scr-sound-btn', '♪ Sound');
+      btn.type = 'button';
+      btn.setAttribute('aria-expanded', 'false');
+      btn.style.cssText = 'background:none;border:1px solid #6b5a3c;color:#c9a96a;padding:.25em .7em;font:inherit;cursor:pointer;opacity:.8';
+      const pop = el('div', 'lf-scr-sound-pop');
+      pop.style.cssText = 'display:none;margin-top:.4em;padding:.6em .8em;background:rgba(10,8,6,.9);border:1px solid #6b5a3c';
+      for (const [label, key] of [['Volume', 'volume'], ['Music', 'music'], ['Effects', 'sfx']]) {
+        const row = el('div', 'lf-scr-row');
+        row.appendChild(el('span', 'lf-scr-row-label', label));
+        row.appendChild(slider(key, [0, 1, 0.05], st0[key]));
+        pop.appendChild(row);
+      }
+      btn.addEventListener('click', () => {
+        const open = pop.style.display === 'none';
+        pop.style.display = open ? 'block' : 'none';
+        btn.setAttribute('aria-expanded', String(open));
+      });
+      snd.appendChild(btn);
+      snd.appendChild(pop);
+      page.appendChild(snd);
 
       const nav = menu();
       nav.appendChild(link('Begin the descent', null, () => {
@@ -260,6 +279,7 @@ export function createScreens(root, handlers) {
       page.appendChild(nav);
 
       page.appendChild(el('p', 'lf-scr-controls', CONTROLS_NOTE));
+      page.appendChild(el('p', 'lf-scr-controls', 'Music made with ACE-Step 1.5 XL, creature sounds with Stable Audio 3, textures with FLUX (AI-generated).'));
 
       // Enter starts the descent, unless a link already has focus (its own
       // click would fire and we would start twice).

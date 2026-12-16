@@ -3,12 +3,15 @@ import * as THREE from 'three';
 import * as G from './core/game.js';
 import { threats } from './core/threats.js';
 import { compileChapter } from './core/levelgen.js';
+import { lightTells } from './core/lighttells.js';
+import { voiceCues } from './audio/voices.js';
 import { frameStats, pickQuality } from './core/lagstats.js';
 import { sampleRail } from './core/rail.js';
 import { createCart } from './gfx/cart.js';
 import { PLAYER, isGuttering } from './core/player.js';
 import { createFeedback } from './ui/feedback.js';
 import { preloadModels } from './gfx/props.js';
+import { preloadBossMesh } from './gfx/bossmesh.js';
 import { preloadTextures } from './gfx/grimetex.js';
 import { CHAPTERS } from './data/chapters.js';
 import { NOTICES } from './data/notices.js';
@@ -115,7 +118,7 @@ const GRAPHICS_SET = 'lanternfall.graphicsSet'; // the player or the first-visit
 function applySettings() {
   const q = QUALITY[settings.quality] || QUALITY[2];
   if (q !== quality) { quality = q; stage.setQuality(q); }
-  audio.setVolume?.(settings.volume);
+  audio.setVolume?.(settings.volume, settings.sfx);
   stage.setPost({ grain: settings.grain });
   vm.setHand?.(settings.hand);
   vm.setCalm?.(settings.calmFlash, settings.calmMotion);
@@ -131,7 +134,7 @@ const screens = createScreens(uiRoot, {
     ...CHAPTERS.slice(0, save.unlocked).map((c) => ({ title: c.name, notice: NOTICES[c.id] })),
     ...(save.cleared ? [{ title: 'The Great Lamp burns', notice: NOTICES.ending }] : []),
   ].filter((d) => d.notice),
-  onSliderSet: () => audio.play('shot'), // a sample of the loudest sound at the level just picked
+  onSliderSet: (key) => { if (key !== 'music') audio.play('shot'); }, // a sample of the loudest sound at the level just picked (music is already audible)
   setSetting: (k, v) => { if (k === 'quality') localStorage.setItem(GRAPHICS_SET, '1'); settings[k] = v; localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); applySettings(); },
   chapters: CHAPTERS.map(c => ({ id: c.id, name: c.name, subtitle: c.subtitle })),
   getSave: () => save,
@@ -216,7 +219,7 @@ function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.no
   const world = buildWorld(scene, level, set, { houseSlots });
   const props = createProps(scene, level, set, world.occluders, houseSlots);
   scene.traverse((o) => { if (o.isMesh && !o.castShadow) o.receiveShadow = true; });
-  run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), setPieces: createSetPieces(scene), litShades: new Set(), look: null };
+  run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), setPieces: createSetPieces(scene), tells: {}, smoulderT: 0, look: null };
   screens.hideAll?.();
   setPaused(false);
   if (atStop === 0 && !loading) showCard(def, i);
@@ -307,7 +310,17 @@ function quitToTitle() {
 }
 
 // ---- events ----
-function dispatch(events) {
+// every creature has a voice, heard from its side (audio/voices.js)
+const ear = new THREE.Vector3(), earRight = new THREE.Vector3();
+function creatureVoices(events, dt) {
+  camera.getWorldPosition(ear);
+  earRight.setFromMatrixColumn(camera.matrixWorld, 0);
+  const r = voiceCues(run.voices || {}, run.game.enemies, events, { dt, view: { pos: ear.toArray(), right: earRight.toArray() } });
+  run.voices = r.mem;
+  for (const c of r.cues) audio.voice?.(c);
+}
+function dispatch(events, dt = 0) {
+  safe('voices', () => creatureVoices(events, dt));
   for (const ev of events) {
     run.actors.onEvent(ev, run.game);
     run.bossView.onEvent(ev, run.game);
@@ -338,7 +351,7 @@ function dispatch(events) {
     if (ev.type === 'killed' && ev.pos) scorePop(ev, run.game);
     if (ev.type === 'shot' && ev.buck) { setTimeout(() => audio.play('shot'), 25); audio.play('buckBoom'); run.shake = Math.max(run.shake || 0, 0.12); }
     if (ev.type === 'shells') audio.play('reload');
-    if (ev.type === 'lampBroken') { run.fx.impact(new THREE.Vector3(...ev.pos), new THREE.Vector3(0, 1, 0), 'wall'); audio.play('spitShot'); audio.play('spawn', { enemyType: 'wailer' }); run.shake = 0.15; }
+    if (ev.type === 'lampBroken') { run.fx.impact(new THREE.Vector3(...ev.pos), new THREE.Vector3(0, 1, 0), 'wall'); audio.play('spitShot'); audio.play('wail'); run.shake = 0.15; }
     if (ev.type === 'lightning') run.flash = 1;
     if (ev.type === 'bossDying') run.dawn = 0.0001; // the Great Lamp relights: warm light floods the cavern
     if (ev.type === 'playerHit') { run.shake = 0.35; damageFeedback(ev); }
@@ -393,6 +406,33 @@ function onChapterComplete() {
     if (last && NOTICES.ending && screens.showNotice) screens.showNotice(NOTICES.ending, results, 'Read the ledger');
     else results();
   }, last ? 3500 : 1200);
+}
+
+// ---- what light is doing to each enemy, shown and heard (core/lighttells.js) ----
+const tellAt = new THREE.Vector3();
+const smokeAt = (type) => (type === 'lurker' ? 0.45 : 1.25);
+function lightTell(g, dt) {
+  const res = lightTells(run.tells, g.enemies, { dt, guttering: isGuttering(g.player) });
+  run.tells = res.mem;
+  let heard = false; // a crowd stepping into the light is one sizzle, not twelve
+  for (const ev of res.events) {
+    const state = res.mem[ev.id].state;
+    tellAt.fromArray(ev.pos).applyMatrix4(camera.matrixWorldInverse);
+    const pan = tellAt.x / (tellAt.length() || 1);
+    if (ev.kind === 'caught') {
+      run.fx.smoulder?.(ev.pos, state, true, smokeAt(ev.type));
+      hints.onEvent({ type: 'caught', kind: state });
+      if (!heard) audio.play(state === 'frozen' ? 'freezeHiss' : 'sear', { pan });
+      heard = true;
+    } else audio.play(ev.kind === 'rush' ? 'rush' : 'unsear', { pan });
+  }
+  run.smoulderT += dt;
+  if (run.smoulderT < 0.08) return;
+  run.smoulderT = 0;
+  for (const e of g.enemies) {
+    const state = run.tells[e.id]?.state;
+    if (state === 'slowed' || state === 'frozen') run.fx.smoulder?.(e.pos, state, false, smokeAt(e.type));
+  }
 }
 
 // ---- lightning figures: silent Hollows on rooftops and at the street's edge, seen only in a flash ----
@@ -529,6 +569,18 @@ function drawOnce(objects = []) {
   for (const m of culled) m.frustumCulled = true;
 }
 
+// what the score should be doing right now (audio/music.js)
+function musicInput() {
+  const g = run?.game;
+  if (!g) return { screen: 'title' };
+  const live = (g.enemies || []).filter((e) => e.alive && e.state !== 'waiting');
+  const boss = !!g.boss?.alive;
+  return {
+    screen: g.phase === 'dead' ? 'dead' : 'play', set: run.def.set, boss, enemies: live.length,
+    duck: live.some((e) => e.state === 'inhale') || (boss && g.boss.state === 'windup' && g.boss.attack === 'sweep'),
+  };
+}
+
 // ---- loop ----
 // One module throwing must not freeze the rest of the frame; log each failing module once.
 const failed = new Set();
@@ -545,7 +597,7 @@ function actionFeedback() {
   lastAmmo = p.ammo;
   fb.cover(down ? (p.ammo < PLAYER.maxAmmo ? 'In cover. Reloading' : 'In cover') : '');
   // the crosshair lights up when a shot would hit something
-  if (++aimTick % 8 === 0) { const h = pick().hit; fb.target(!!h && !down); }
+  if (++aimTick % 8 === 0) { const h = pick(mouse.ndc, true).hit; fb.target(!!h && !down); }
 }
 
 // What the player can see: the camera's heading and half its horizontal field of view.
@@ -581,7 +633,7 @@ function tick(now) {
       const r = G.updateGame(run.game, STEP, input);
       run.game = r.game;
       input.flare = false;
-      dispatch(r.events);
+      dispatch(r.events, STEP);
       blockedFeedback(r.events);
       acc -= STEP; steps++;
     }
@@ -591,6 +643,7 @@ function tick(now) {
     warnThreats();
   }
   vmScene.visible = !!run; // no hands over the title backdrop
+  safe('music', () => audio.music?.(musicInput(), dt, settings.music));
   if (!run && attract) safe('attract', () => updateAttract(dt));
   if (run) {
     const g = run.game;
@@ -609,10 +662,7 @@ function tick(now) {
     if (!flow.paused) hints.update(g);
     const buck = g.player.buck || 0;
     if (buckEl.dataset.n !== String(buck)) { buckEl.dataset.n = String(buck); buckEl.textContent = ''; for (let i = 0; i < buck; i++) buckEl.appendChild(document.createElement('i')); }
-    for (const e of g.enemies) { // a Shade hisses once when light catches it
-      if (e.type === 'shade' && e.lit && !run.litShades.has(e.id)) audio.play('freezeHiss');
-      if (e.type === 'shade') e.lit ? run.litShades.add(e.id) : run.litShades.delete(e.id);
-    }
+    if (!flow.paused) lightTell(g, dt);
     if (!!g.player.shut !== !!run.wasShut) { run.wasShut = !!g.player.shut; audio.play('shutter'); }
     if (run.wasShut && g.player.breath === 0 && !run.outOfBreath) fb.say('You gasp. They hear you.', '#ff6a50', 1400);
     run.outOfBreath = run.wasShut && g.player.breath === 0;
@@ -674,6 +724,7 @@ let warnedSlow = false;
     ['pictures', preloadTextures()],
     ['title', new Promise((res) => { const im = new Image(); im.onload = im.onerror = res; im.src = 'assets/ui/title_bg.jpg'; })],
     ['props', preloadModels()],
+    ['wick-mother', preloadBossMesh().catch(() => {})], // missing model: the procedural body stays
     ['sounds', audio.preload?.()],
   ];
   await progress(0.05, 'Filling the lamp');

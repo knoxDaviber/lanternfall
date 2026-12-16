@@ -13,7 +13,7 @@ export const FINDS = {
   ],
   mouth: [
     { stop: 1, pos: [-2.0, 1.3, 9], kind: 'lore', text: 'The no. 2 seam is sealed and the seal is fresh.' },
-    { stop: 5, pos: [1.6, 0.5, 11], kind: 'ammo', text: 'Manager. No man goes down until the Lamp is found.' },
+    { stop: 5, pos: [1.6, 0.5, 11], kind: 'ammo', text: 'Manager. No man goes down until the Lamp is lit.' },
     { stop: 8, pos: [-2.4, 1.7, 14], kind: 'lore', text: 'The mouth was walled with the lamps inside it.' },
     { stop: 12, pos: [1.3, 1.2, 8], kind: 'lore', text: 'One rope for the cage and the rope is cut clean.' },
   ],

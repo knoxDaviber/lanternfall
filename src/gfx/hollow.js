@@ -54,11 +54,37 @@ const WAILER_ZONES = [
   ['forearmL', 'body', capsule(0.04, 0.2), [0, 0.12, 0]],
   ['forearmR', 'body', capsule(0.04, 0.2), [0, 0.12, 0]],
 ];
+const FOREMAN_ZONES = [
+  ['head', 'head', new THREE.SphereGeometry(0.14, 8, 6), [0, 0.12, 0.04]],
+  ['head', 'head', new THREE.SphereGeometry(0.14, 8, 6), [0, 0.3, 0.0]],      // the hat
+  ['head', 'head', new THREE.SphereGeometry(0.07, 6, 5), [0, 0.05, 0.2]],     // the beak
+  ['chest', 'body', capsule(0.2, 0.2), [0, 0.1, 0]],
+  ['spine', 'body', capsule(0.19, 0.1), [0, 0.06, 0]],
+  ['hips', 'body', capsule(0.22, 0.5), [0, -0.3, 0]],                          // the long coat
+  ['upperarmL', 'body', capsule(0.07, 0.2), [0, 0.15, 0]], ['upperarmR', 'body', capsule(0.07, 0.2), [0, 0.15, 0]],
+  ['forearmL', 'body', capsule(0.06, 0.2), [0, 0.14, 0]],  ['forearmR', 'body', capsule(0.06, 0.2), [0, 0.14, 0]],
+  ['thighL', 'body', capsule(0.09, 0.25), [0, 0.18, 0]],  ['thighR', 'body', capsule(0.09, 0.25), [0, 0.18, 0]],
+  ['shinL', 'body', capsule(0.08, 0.3), [0, 0.18, 0]],    ['shinR', 'body', capsule(0.08, 0.3), [0, 0.18, 0]],
+  ['handR', 'lamp', new THREE.SphereGeometry(0.17, 8, 6), [0, 0.2, 0]],        // the safety lamp hangs from the right hand
+];
+const LAMPLIGHTER_ZONES = [
+  ['head', 'head', new THREE.SphereGeometry(0.13, 8, 6), [0, 0.1, 0.03]],
+  ['chest', 'body', capsule(0.18, 0.2), [0, 0.1, 0]],
+  ['spine', 'body', capsule(0.17, 0.1), [0, 0.06, 0]],
+  ['hips', 'body', capsule(0.2, 0.5), [0, -0.3, 0]],
+  ['upperarmL', 'body', capsule(0.06, 0.2), [0, 0.15, 0]], ['upperarmR', 'body', capsule(0.06, 0.2), [0, 0.15, 0]],
+];
+const MOTH_ZONES = [
+  ['body', 'body', capsule(0.14, 0.1), [0, 0.0, 0]],
+  ['abdomen', 'body', capsule(0.1, 0.1), [0, 0.05, 0]],
+  ['head', 'body', new THREE.SphereGeometry(0.12, 6, 5), [0, -0.05, 0]],
+  ['wingL', 'body', capsule(0.07, 0.2), [0, 0.12, 0]], ['wingR', 'body', capsule(0.07, 0.2), [0, 0.12, 0]],
+];
 // the crawler: bones run along the body, so zones sit along +Y of each
 const limb = (b, r, len) => [b, 'body', capsule(r, len), [0, len / 2, 0]];
 const LURKER_ZONES = [
-  ['head', 'head', new THREE.SphereGeometry(0.13, 8, 6), [0, 0.1, 0]],
-  ['head', 'head', new THREE.SphereGeometry(0.09, 6, 5), [0, 0.2, 0]],        // the snout
+  ['head', 'head', new THREE.SphereGeometry(0.17, 8, 6), [0, 0.13, 0]],
+  ['head', 'head', new THREE.SphereGeometry(0.115, 6, 5), [0, 0.26, 0]],      // the snout
   limb('neck', 0.09, 0.18), limb('chest', 0.18, 0.14), limb('spine', 0.2, 0.15), limb('hips', 0.22, 0.18),
   ...['L', 'R'].flatMap((s) => [limb(`upperarm${s}`, 0.06, 0.43), limb(`forearm${s}`, 0.05, 0.47), limb(`hand${s}`, 0.06, 0.18),
     limb(`mid${s}`, 0.05, 0.36), limb(`midtip${s}`, 0.05, 0.17), limb(`thigh${s}`, 0.06, 0.39), limb(`shin${s}`, 0.05, 0.62)]),
@@ -68,12 +94,24 @@ const LURKER_ZONES = [
 const KINDS = {
   hollow: { zones: HOLLOW_ZONES, gaunt: 0.86, tall: 1.12, eyes: [0.105, 0.075, 0.032], rim: 0.035, rimColor: [0.32, 0.36, 0.42], unlit: [0.4, 0.43, 0.52], restLift: 0.22,
     lift: { shamble: 0.26, lurch: 0.33, idle: 0.26, freeze: 0.24, attack: 0.24, death_fwd: 0.25, death_back: 0, death_head: 0 } },
+  // Hollow variants: same rig, own clips and own silhouette (assets/src/hollow_<kind>.py hooks into hollow_build.py)
+  grabber: { zones: HOLLOW_ZONES, gaunt: 1.12, tall: 0.92, eyes: [0.105, 0.075, 0.032], rim: 0.16, rimColor: [0.55, 0.5, 0.42], unlit: [0.4, 0.43, 0.52], restLift: 0.22,
+    lift: { shamble: 0.26, lurch: 0.33, idle: 0.26, freeze: 0.24, attack: 0.24, rise: 0.24, death_fwd: 0.25, death_back: 0, death_head: 0 } },
+  duelist: { zones: HOLLOW_ZONES, gaunt: 0.84, tall: 1.14, eyes: [0.105, 0.075, 0.032], rim: 0.16, rimColor: [0.6, 0.62, 0.7], unlit: [0.45, 0.47, 0.55], restLift: 0.22,
+    lift: { shamble: 0.26, lurch: 0.3, idle: 0.26, freeze: 0.26, attack: 0.24, death_fwd: 0.25, death_back: 0, death_head: 0 } },
   wailer: { zones: WAILER_ZONES, gaunt: 1, tall: 1, eyes: [0.135, 0.105, 0.042], rim: 0.16, rimColor: [0.45, 0.58, 0.85], unlit: [0.6, 0.72, 0.95], restLift: 0,
     lift: { idle: 0.015, shamble: 0.03, spit: 0.08, stagger: 0.02, death_fwd: 0.06, death_back: 0.06, death_head: 0.1 } },
-  lurker: { zones: LURKER_ZONES, gaunt: 1, tall: 1, eyes: [0.155, 0.055, 0.065], rim: 0.1, rimColor: [0.42, 0.5, 0.68], unlit: [0.55, 0.62, 0.8], restLift: 0,
-    lift: { idle: 0.05, freeze: 0, death_fwd: 0.19, death_back: 0.1, death_head: 0.2 } },
+  foreman: { zones: FOREMAN_ZONES, gaunt: 1, tall: 1, eyes: [0.13, 0.15, 0.04], rim: 0.12, rimColor: [0.4, 0.45, 0.55], unlit: [0.55, 0.58, 0.66], restLift: 0,
+    lift: { idle: 0.02, shamble: 0.065, lurch: 0.05, freeze: 0, lunge: 0.035, attack: 0.11, stagger: 0.035, death_fwd: 0.14, death_back: 0.06, death_head: 0.19 } },
+  // the escort: a pale ghost (no eyes), his staff lantern is the only light on him
+  lamplighter: { zones: LAMPLIGHTER_ZONES, gaunt: 1, tall: 1, eyes: null, ghost: true, lampAt: [0, -0.83, 0], lampBase: 2, rim: 0.18, rimColor: [0.6, 0.72, 0.95], unlit: [0.8, 0.88, 1], restLift: 0,
+    lift: { idle: 0.02, shamble: 0.03, stagger: 0.03, death_fwd: 0.17, death_back: 0.04, death_head: 0.27 } },
+  moth: { zones: MOTH_ZONES, gaunt: 1, tall: 1, eyes: [-0.06, 0.05, 0.017], rim: 0.1, rimColor: [0.5, 0.52, 0.58], unlit: [0.6, 0.62, 0.7], restLift: 0,
+    lift: { flutter: 0, idle: 0 } },
+  lurker: { zones: LURKER_ZONES, gaunt: 1, tall: 1, eyes: [0.2, 0.11, 0.085], rim: 0.1, rimColor: [0.42, 0.5, 0.68], unlit: [0.55, 0.62, 0.8], restLift: 0,
+    lift: { idle: 0.01, freeze: 0, death_fwd: 0.19, death_back: 0.1, death_head: 0.2 } },
 };
-const LOOPS = ['idle', 'shamble', 'lurch', 'freeze'];
+const LOOPS = ['idle', 'shamble', 'lurch', 'freeze', 'flutter'];
 const lift = (A, dt) => { A.model.position.y += ((A.K.lift[A.cur] ?? A.K.restLift) - A.model.position.y) * Math.min(1, dt * 8); };
 
 /** deps: { eyePair, eyeMat, glow, rand } (rand: seeded 0..1 from the id) */
@@ -86,17 +124,20 @@ export function buildSkinned(kind, deps, id) {
   const rnd = deps.rand;
   // per-actor variation: tint the texture a little, so a crowd is not a row of twins
   const tint = new THREE.Color().setRGB(0.88 + rnd() * 0.14, 0.86 + rnd() * 0.12, 0.84 + rnd() * 0.12);
-  const mats = [];
+  const mats = [], skins = [];
+  let lampMat = null;
   model.traverse((o) => {
     if (!o.isSkinnedMesh) return;
     o.frustumCulled = false; // bind-pose bounds don't follow the clips: culling made them blink near the camera
-    o.material = applyRim(o.material.clone(), { color: K.rimColor, strength: K.rim }); // cold edge: keeps the outline past the lantern
+    o.material = applyRim(o.material.clone(), { color: [...K.rimColor], strength: K.rim }); // cold edge: keeps the outline past the lantern
     o.material.color.multiply(tint);
     o.material.userData.base = o.material.color.clone();
     // textured: the kit's near-black unlit colour would erase every detail, so only dim it and cool it
     o.material.userData.unlit = o.material.color.clone().multiply(new THREE.Color(...K.unlit));
     o.material.roughness = 0.92; o.material.metalness = 0;
-    mats.push(o.material);
+    if (K.ghost && !o.name.startsWith('lamp')) { Object.assign(o.material, { transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }); o.material.emissive = new THREE.Color(0.45, 0.55, 0.75); o.material.emissiveMap = o.material.map; o.material.emissiveIntensity = 0.5; }
+    if ((kind === 'foreman' || kind === 'lamplighter') && o.name.startsWith('lamp')) { lampMat = o.material; o.material.userData.unlit = null; o.material.emissive = new THREE.Color(1, 0.85, 0.6); o.material.emissiveMap = o.material.map; o.material.emissiveIntensity = 0.9; } else mats.push(o.material);
+    skins.push(o);
   });
   const bone = (n) => model.getObjectByName(n);
   const hits = [];
@@ -112,7 +153,7 @@ export function buildSkinned(kind, deps, id) {
   // ember eyes deep in the mask's sockets (head bone local, +Z = face)
   const eMat = deps.eyeMat();
   const head = bone('head');
-  const eyes = head ? deps.eyePair(head, eMat, ...K.eyes) : [];
+  const eyes = head && K.eyes ? deps.eyePair(head, eMat, ...K.eyes) : [];
   // embers must carry at 10-15 m: bigger, brighter glow sprites (actors.js drives the eye mesh scale itself)
   // glow grows with distance: full size up close reads as a red smear over the face
   for (const e of eyes) {
@@ -126,6 +167,15 @@ export function buildSkinned(kind, deps, id) {
     };
   }
 
+  // the foreman's safety lamp: a warm light and glow riding his right hand (bone-local, along the hand)
+  let lamp = null;
+  if ((kind === 'foreman' || kind === 'lamplighter') && bone('handR')) {
+    const at = K.lampAt || [0, 0.2, 0];
+    const glow = deps.glow(0xffb347); glow.position.set(...at); glow.scale.setScalar(0.16); glow.material.opacity = 0.6;
+    const light = new THREE.PointLight(0xffb347, 2.5, 6, 1.5); light.position.set(...at);
+    bone('handR').add(glow, light);
+    lamp = { glow, light, mat: lampMat, base: K.lampBase || 6 };
+  }
   const mixer = new THREE.AnimationMixer(model);
   const act = {};
   for (const [n, c] of Object.entries(MODEL.clips)) {
@@ -141,7 +191,7 @@ export function buildSkinned(kind, deps, id) {
     mouth.position.set(0, -0.01, 0.13); mouth.material.opacity = 0; mouth.scale.setScalar(0.01);
     head.add(mouth); mats.push(mouth.material);
   }
-  const anim = { kind: 'skinned', K, mouth, state: null, model, mixer, act, cur: null, hold: 0, ticT: 2 + rnd() * 4, rnd, limp: rnd() < 0.5 ? 1 : -1,
+  const anim = { kind: 'skinned', lamp, K, skins, mouth, state: null, model, mixer, act, cur: null, hold: 0, ticT: 2 + rnd() * 4, rnd, limp: rnd() < 0.5 ? 1 : -1,
     // no two alike: own phase in the stride, a personal lean and head cant laid over every clip
     phase: rnd(), chest: bone('chest'), head: bone('head'),
     lean: new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.3) * 0.2, (rnd() - 0.5) * 0.15, (rnd() - 0.5) * 0.18)),
@@ -182,7 +232,8 @@ export function animateSkinned(a, enemy, dt) {
     A.mouth.material.opacity = w * (0.45 + 0.15 * Math.sin(w * 40));
     A.mouth.scale.setScalar(0.05 + 0.13 * w * w);
   }
-  if (A.hold <= 0) {
+  if (A.hold <= 0 && enemy.type === 'moth') play(A, 'flutter', 0.1); // a moth never walks: wings always beating
+  else if (A.hold <= 0) {
     if (st === 'inhale' && A.act.inhale) { // scrubbed by the wind-up, so a slower unseen one stays in step
       play(A, 'inhale', 0.25);
       A.act.inhale.paused = true;
@@ -197,6 +248,7 @@ export function animateSkinned(a, enemy, dt) {
     else if (st === 'stagger') play(A, 'stagger', 0.15);
     else {
       let name = pickGait(A.cur, a.speed); // walking in the light still walks: freeze is for standing lit
+      if (enemy.type === 'foreman' && enemy.lampBroken && name === 'shamble') name = 'lurch'; // lamp broken: the rush
       if (name === 'lurch' && !A.act.lurch) name = 'shamble';
       if (name === 'stand') play(A, enemy.lit && A.act.freeze ? 'freeze' : 'idle', 0.4);
       else {
@@ -246,11 +298,26 @@ export function killSkinned(a, headshot) {
   if (A.mouth) A.mouth.material.opacity = 0;
 }
 
+const _v = new THREE.Vector3();
+// Sets model.y so the lowest skinned vertex sits on the floor (every 3rd vertex; dying actors only, about 1 s).
+function groundBody(a) {
+  const A = a.anim;
+  a.group.updateMatrixWorld(true);
+  let low = Infinity;
+  for (const m of A.skins) {
+    m.skeleton.update();
+    const n = m.geometry.attributes.position.count;
+    for (let i = 0; i < n; i += 3) { m.getVertexPosition(i, _v).applyMatrix4(m.matrixWorld); if (_v.y < low) low = _v.y; }
+  }
+  if (low === Infinity) return;
+  A.model.position.y += (a.baseY - low) * Math.min(1, 0.5); // eased: no visible snap
+}
+
 /** Death: the clip plays, then ash-dark and sink. Returns true when the actor can be removed. */
 export function deathSkinned(a, dt, ichor, eyeColor) {
   a.dieT += dt;
   a.anim.mixer.update(dt);
-  lift(a.anim, dt);
+  if (a.dieT < 0.9) groundBody(a); // the lowest vertex rests on the floor, whatever the clip's pose (P4-11)
   if (a.headless) a.anim.head?.scale.setScalar(0.01); // headshot: the head is gone, the body drops
   const eyeOut = Math.min(1, a.dieT / 0.15);
   for (const m of a.eyeMats) m.color.copy(eyeColor).multiplyScalar(1.2 * (1 - eyeOut));

@@ -1,5 +1,7 @@
 export const DEFAULTS = Object.freeze({
   volume: 0.7,
+  music: 0.7,
+  sfx: 1,
   hand: 0,
   shake: 1,
   grain: 1,
@@ -22,6 +24,8 @@ export const SETTING_ROWS = Object.freeze([
   { label: 'Graphics', key: 'quality', opts: [['Low', 0], ['Medium', 1], ['High', 2]] },
   { label: 'Lamp', key: 'easy', opts: [['Steady', 1], ['Lamp-bearer', 0]] },
   { label: 'Volume', key: 'volume', range: [0, 1, 0.05] },
+  { label: 'Music', key: 'music', range: [0, 1, 0.05] },
+  { label: 'Effects', key: 'sfx', range: [0, 1, 0.05] },
   { label: 'Mouse speed', key: 'sens', opts: [['Slow', 0.6], ['Normal', 1], ['Quick', 1.5], ['Quickest', 2.2]] },
   { label: 'Invert up and down', key: 'invert', opts: [['Off', 0], ['On', 1]] },
   { label: 'View turn', key: 'turn', opts: [['Slight', 0.5], ['Normal', 1], ['Wide', 1.4]] },

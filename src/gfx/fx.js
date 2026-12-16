@@ -130,7 +130,8 @@ export function createFx(scene, camera) {
   const dust = makeSystem(DUST_CAP, DUST_FRAG, THREE.NormalBlending);
   const spark = makeSystem(256, GLOW_FRAG, THREE.AdditiveBlending, 48); // hit flashes: the one thing allowed to be big
   const mist = makeSystem(128, MIST_FRAG, THREE.NormalBlending, 64);
-  scene.add(glow.points, dust.points, spark.points, mist.points);
+  const reek = makeSystem(320, MIST_FRAG, THREE.NormalBlending, 110); // smoke off whatever the light has hold of
+  scene.add(glow.points, dust.points, spark.points, mist.points, reek.points);
 
   // --- projectile visuals -------------------------------------------------
   const projMeshes = new Map();   // id -> { group, blob, hit, light|null, kind }
@@ -363,6 +364,28 @@ export function createFx(scene, camera) {
     }
   }
 
+  // What light is doing to one enemy, called about 12 times a second (and once, big, as it is caught).
+  // 'slowed' smokes and sheds sparks; 'frozen' is ringed with sparks that hang dead still.
+  // h: where on the body the smoke starts (about the shoulders)
+  function smoulder(pos, kind, caught = false, h = 1.25) {
+    const [x, y, z] = pos, R = () => Math.random() - 0.5;
+    if (kind === 'frozen') {
+      for (let i = 0; i < (caught ? 22 : 4); i++) {
+        const a = Math.random() * Math.PI * 2;
+        spawn(glow, x + Math.cos(a) * 0.6, y + 0.15 + Math.random() * 1.35, z + Math.sin(a) * 0.6, 0, 0, 0, 1.0, 0.45, 0.1, 0.07 + Math.random() * 0.07, 0.9, 0, 0); // below the head
+      }
+      return;
+    }
+    for (let i = 0; i < (caught ? 6 : 1); i++) { // thin, so it never hides a head
+      spawn(reek, x + R() * 0.45, y + h + Math.random() * 0.4, z + R() * 0.45, R() * 0.3, 0.8 + Math.random() * 0.4, R() * 0.3,
+        0.17, 0.14, 0.12, 0.4 + Math.random() * 0.25, 1.0, -0.15, 0.6);
+    }
+    for (let i = 0; i < (caught ? 16 : 1); i++) {
+      spawn(glow, x + R() * 0.4, y + h * (0.6 + Math.random() * 0.7), z + R() * 0.4, R() * (caught ? 2.4 : 0.4), 0.6 + Math.random(), R() * (caught ? 2.4 : 0.4),
+        1.0, 0.45, 0.1, 0.13, 0.5 + Math.random() * 0.3, -0.4, 1.2);
+    }
+  }
+
   // --- public API -----------------------------------------------------------
   let time = 0;
   let outdoor = false;
@@ -512,6 +535,7 @@ export function createFx(scene, camera) {
     updateSystem(glow, dt);
     updateSystem(spark, dt);
     updateSystem(mist, dt);
+    updateSystem(reek, dt);
     updateDust(dt);
     updateMotes();
     if (rain) updateRain(dt);
@@ -529,7 +553,8 @@ export function createFx(scene, camera) {
     for (const id of [...projMeshes.keys()]) removeProjectile(id);
     lastProjPos.clear();
     enemyPos.clear();
-    scene.remove(glow.points, dust.points, spark.points, mist.points);
+    scene.remove(glow.points, dust.points, spark.points, mist.points, reek.points);
+    reek.geo.dispose(); reek.mat.dispose();
     mist.geo.dispose(); mist.mat.dispose();
     glow.geo.dispose(); glow.mat.dispose(); spark.geo.dispose(); spark.mat.dispose();
     dust.geo.dispose(); dust.mat.dispose();
@@ -538,5 +563,5 @@ export function createFx(scene, camera) {
     if (rain) { scene.remove(rain); rain.geometry.dispose(); rain.material.dispose(); }
   }
 
-  return { sync, onEvent, impact, pickables, dispose };
+  return { sync, onEvent, impact, smoulder, pickables, dispose };
 }
