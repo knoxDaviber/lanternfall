@@ -360,6 +360,16 @@ export function compileChapter(def) {
       return { ...rest, id: `set-${def.id}-${stops.length}-${n}`, floor, pos: [c[0], floor + at[1], c[2]] };
     });
     if (pieces.length) stop.events = pieces;
+    // dressing (drawn by gfx/props.js): same `at` frame as set pieces; yaw in degrees from the track direction
+    const dress = (sdef.dress || []).map((d) => {
+      const c = localToWorld(frame.origin, view.ahead, [d.at[0], 0, d.at[2]]); // at = [right, up, ahead] of where the stop looks
+      return { model: d.model, pos: [c[0], floorAt(layout, c[0], c[2]) + d.at[1], c[2]], yaw: Math.atan2(-view.ahead[0], -view.ahead[2]) + (d.yaw || 0) * Math.PI / 180 };
+    });
+    if (dress.length) stop.dress = dress;
+    if (sdef.scare) { // a lit window with a figure that crosses it on the ride in (gfx/props.js); at = [right, up, ahead] of where the stop looks
+      const c = localToWorld(frame.origin, view.ahead, [sdef.scare.at[0], 0, sdef.scare.at[2]]);
+      stop.scare = { pos: [c[0], floorAt(layout, c[0], c[2]) + sdef.scare.at[1], c[2]], yaw: Math.atan2(-view.ahead[0], -view.ahead[2]) };
+    }
     // countdowns (core/countdown.js): same `at` frame as set pieces
     const counts = (sdef.countdowns || []).map((e, n) => {
       const { pos, dir } = alongTrack(points, sp.index, e.at[2]);
@@ -370,6 +380,8 @@ export function compileChapter(def) {
     });
     if (counts.length) stop.countdowns = counts;
     if (sdef.chase) stop.chase = { ...sdef.chase };
+    if (sdef.blackout) stop.blackout = { ...sdef.blackout };
+    if (sdef.runaway) stop.runaway = { ...sdef.runaway };
     if (sdef.boss) stop.boss = { pos: localToWorld(frame.origin, frame.ahead, sdef.boss.at || [0, 0, 14]) };
     stops.push(stop);
   }

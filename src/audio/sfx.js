@@ -737,6 +737,8 @@ export function createAudio() {
     stopClear,
     timeout,
     wail: wailer,
+    shriek: silent, runawayStart: silent, brakeHit: silent, leap: silent, snuff: silent, brakeSnap: silent, brakeHeld: silent, crash: silent, blackout: silent, pewTurn: silent,
+    m_quickDraw: silent, m_chain: silent, m_justInTime: silent, m_trickShot: silent, m_theLastWick: silent, m_perfect: silent,
     bossRise: silent, bossSweep: silent, bossStagger: silent, bossDying: silent,
     innocentHit,
     playerDead
@@ -747,6 +749,8 @@ export function createAudio() {
   const SAMPLED = { grab: ['lurch_breath', 0.9], escortLost: ['lurch_breath', 0.9], cue: ['drag_wood', 0.9], ropeCut: ['rope_snap', 0.8], crush: ['beam_fall', 1], setFail: ['beam_fall', 0.9], setSuccess: ['crumble', 0.5], shot: ['shot', 0.8], reload: ['reload', 1.2], killed: ['crumble', 0.4], spit: ['spit', 0.5], noEffect: ['noeffect', 0.7], freezeHiss: ['freeze_hiss', 0.5], beamWarn: ['drag_wood', 0.8], beamHit: ['beam_fall', 0.9], shutter: ['lurch_breath', 0.6],
     hitFlesh: ['hit_flesh', 0.6], hitCloth: ['hit_cloth', 0.7], wallHit: ['ricochet', 0.45], whizz: ['whizz', 0.45], headshotDing: ['headshot', 0.7],
     stopGrade: ['stamp', 0.8], find: ['find', 0.7], comboStep: ['combo_step', 0.5], comboBroken: ['combo_break', 0.6],
+    shriek: ['shriek', 0.8], runawayStart: ['brakeSnap', 0.8], leap: ['leap', 0.7], snuff: ['snuff', 0.8], brakeSnap: ['brakeSnap', 0.8], brakeHeld: ['brakeHeld', 0.7], crash: ['crash', 0.9], blackout: ['blackout', 0.9], pewTurn: ['pewTurn', 0.8],
+    m_quickDraw: ['m_quickDraw', 0.7], m_chain: ['m_chain', 0.6], m_justInTime: ['m_justInTime', 0.7], m_trickShot: ['m_trickShot', 0.7], m_theLastWick: ['m_theLastWick', 0.9], m_perfect: ['m_perfect', 0.7],
     bossRise: ['boss_rise', 0.9], bossSweep: ['boss_sweep', 0.7], bossStagger: ['boss_hurt', 0.8], bossDying: ['boss_hurt', 0.9] };
   const SAMPLED_LOOPS = { cart: ['cart', 1.5], lantern: ['hiss', 2], rain: ['wind', 2.5], drone: ['drone', 3] };
 

@@ -839,8 +839,9 @@ export function createActors(scene) {
       b.scale *= 1.8;
       b.group.traverse((o) => { if (o.isMesh && o.material && o.material.emissive) { o.material.emissive.set(0xffb347); o.material.emissiveIntensity = 0.45; } });
     }
-    if (enemy.type === 'grabber' || enemy.type === 'duelist') { // judge 12-16: too dark against black; lift the albedo a little with a warm emissive
-      b.group.traverse((o) => { if (o.isMesh && o.material && o.material.emissive && !o.userData.noLift) { o.material.emissive.set(0x4a2c1a); o.material.emissiveIntensity = 0.4; } });
+    if (enemy.type === 'sprinter' || enemy.type === 'snuffer') b.scale *= 1.4; // judge 12-16 round 2: both read as specks
+    if (['grabber', 'duelist', 'sprinter', 'snuffer', 'moth'].includes(enemy.type)) { // judge 12-16: too dark against black; lift the albedo a little with a warm emissive
+      b.group.traverse((o) => { if (o.isMesh && o.material && o.material.emissive && !o.userData.noLift) { o.material.emissive.set(0x6a4a34); o.material.emissiveIntensity = 0.5; } });
     }
     b.group.scale.setScalar(b.scale);
     b.group.position.set(enemy.pos[0], enemy.pos[1], enemy.pos[2]);

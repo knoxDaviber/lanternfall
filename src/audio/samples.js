@@ -3,7 +3,7 @@ import { VOICE_FILES } from './voices.js';
 export const BOSS_FILES = ['boss_rise','boss_sweep','boss_hurt'];
 
 export function createSampleBank(ctx, opts) {
-  const NAMES = [...new Set([...VOICE_FILES, ...BOSS_FILES,'shot','reload','crumble','spit','wail','cart','hiss','wind','drone','noeffect','freeze_hiss','beam_fall','lurch_breath','drag_wood','hit_flesh','hit_cloth','ricochet','whizz','headshot','stamp','combo_step','combo_break','find','rope_snap'])];
+  const NAMES = [...new Set([...VOICE_FILES, ...BOSS_FILES,'shot','reload','crumble','spit','wail','cart','hiss','wind','drone','noeffect','freeze_hiss','beam_fall','lurch_breath','drag_wood','hit_flesh','hit_cloth','ricochet','whizz','headshot','stamp','combo_step','combo_break','find','rope_snap','shriek','leap','snuff','brakeSnap','brakeHeld','crash','blackout','pewTurn','m_quickDraw','m_chain','m_justInTime','m_trickShot','m_theLastWick','m_perfect'])];
   const LOOPS = new Set(['cart','hiss','wind','drone']);
   const fetchFn = opts?.fetchFn ?? globalThis.fetch;
   const base = opts?.base ?? new URL('../../assets/sfx/', import.meta.url).href;

@@ -191,6 +191,8 @@ export function createHud(root) {
       nameEl.textContent = cname;
     }
 
+    const snuffed = !!p.snuffed; // snuffed lantern: the oil column greys while it lasts
+    if (snuffed !== cache.snuffed) { cache.snuffed = snuffed; tube.style.filter = snuffed ? 'grayscale(1) brightness(.6)' : ''; }
     const oil = Math.round(Math.max(0, Math.min(OIL_MAX, p.oil || 0)));
     if (oil !== cache.oil) {
       cache.oil = oil;

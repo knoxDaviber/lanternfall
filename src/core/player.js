@@ -144,5 +144,5 @@ export function isGuttering(p) {
 export function lightRadius(p) {
   if (p.oil === 0 || p.shut || p.snuffed) return 0;
   const base = (2 + 16 * Math.pow(p.oil / 100, 0.7)) * (1 - 0.3 * (p.dark || 0));
-  return base * (p.flare > 0 ? 2 : 1);
+  return base * (1 - (1 - 0.45) * (p.blackout || 0)) * (p.flare > 0 ? 2 : 1); // blackout: reach x0.45 (core/blackout.js)
 }

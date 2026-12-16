@@ -26,6 +26,8 @@ import { makeCountdown, startCountdown, tickCountdown, hitCountdown } from './co
 import { wardOf, preyWorld, releasePrey, strikeWard } from './escort.js';
 import { add, dist } from './vec.js';
 import { CHASE, makeRunners, updateRunner, runnerPos } from './chase.js';
+import { RUNAWAY, makeRunaway, hitBrake, updateRunaway } from './runaway.js';
+import { stepBlackout, darkWith } from './blackout.js';
 import { makeWeak, updateWeak, hitWeak } from './weak.js';
 import { makeRail, makeRider, sampleRail, updateRider, releaseRider } from './rail.js';
 import {
@@ -161,6 +163,9 @@ export function makeGame(level, seed = 1, oil = PLAYER.maxOil, opts = {}) {
     zones: [],
     runners: [], // chasers beside the cart (core/chase.js)
     chased: -1, // stop whose chase has started
+    runaway: null, // the runaway cart (core/runaway.js), set on the ride to a stop with `runaway`
+    blackout: 0, // 0..1, the chapel blackout (core/blackout.js)
+    ran: -1, // stop whose runaway has started
     weak: null, // the boss's weak points (core/weak.js)
     braziers: [],
     weather: makeWeather(rng),
@@ -303,6 +308,13 @@ function crush(s, ev, events) {
   }
 }
 
+/** The cart hits the barricade: damage that never takes the last oil; the ride goes on at 1x. */
+function crashRunaway(s, ev, events) {
+  events.push(ev);
+  if (ev.dmg > 0 && applyDamage(s, ev.dmg, 'barricade')) events.push({ type: 'playerHit', dmg: ev.dmg, by: 'barricade' });
+  s.runaway = null;
+}
+
 /** A chase starts late enough on the way to its stop to be over on arrival. */
 function startChase(s) {
   const i = s.rider.stopIndex, stop = s.level.stops?.[i], def = stop?.chase;
@@ -415,7 +427,9 @@ export function updateGame(g, dt, input) {
 
   // 5. Player (duck easing, reload, oil burn, darkness clock).
   const [from, to] = s.level.dark || [0, 0];
-  s.player = { ...s.player, dark: from + (to - from) * s.rider.u };
+  const bdef = s.phase === 'stop' ? s.level.stops?.[s.rider.stopIndex]?.blackout : null;
+  s.blackout = stepBlackout(s.blackout, simDt, bdef, s.stopStats ? s.t - s.stopStats.t0 : 0, s.phase !== 'stop');
+  s.player = { ...s.player, dark: darkWith(from + (to - from) * s.rider.u, s.blackout), blackout: s.blackout };
   s.player = { ...s.player, snuffed: s.enemies.some((e) => e.type === 'snuffer' && e.state === 'snuff') }; // a Snuffer on the lantern: near dark until it dies
   s.player = updatePlayer(s.player, simDt, { duck, shut: !!(input && input.shut) });
   const hidden = s.player.shut && s.player.breath > 0; // they lose you until you must breathe
@@ -425,7 +439,24 @@ export function updateGame(g, dt, input) {
   // 6. Rider / phase machine.
   if (s.phase === 'riding') {
     const before = s.rider.u * s.rail.length;
-    s.rider = updateRider(s.rider, s.rail, simDt);
+    const rs = s.level.stops?.[s.rider.stopIndex];
+    if (rs?.runaway && s.ran !== s.rider.stopIndex && s.rider.state === 'moving') {
+      s.ran = s.rider.stopIndex;
+      s.runaway = makeRunaway(rs.runaway);
+      events.push({ type: 'runawayStart', time: s.runaway.time, hits: s.runaway.need });
+    }
+    let rdt = simDt;
+    if (s.runaway) {
+      const ru = updateRunaway(s.runaway, simDt, s.player.oil);
+      s.runaway = ru.runaway;
+      rdt = simDt * (s.runaway.state === 'crashed' ? 1 : s.runaway.speed);
+      for (const ev of ru.events) crashRunaway(s, ev, events);
+    }
+    s.rider = updateRider(s.rider, s.rail, rdt);
+    if (s.runaway && s.rider.state === 'stopped') { // arrived: only a held brake saves the barricade
+      if (s.runaway.state === 'run') crashRunaway(s, { type: 'crash', dmg: Math.min(s.runaway.dmg, Math.max(0, s.player.oil - RUNAWAY.floor)) }, events);
+      s.runaway = null;
+    }
     const now = s.rider.u * s.rail.length;
     for (const d of s.level.beams || []) { // low timbers: duck, or take the knock
       const warn = d - s.rail.speed * 1.4;
@@ -771,6 +802,15 @@ function shot(g, hit, aim) {
       events.push(ev);
       if (ev.type === 'heartBroken') { s.score = onKill(s.score, s.t, 'boss'); s.hitstop = 0.15; }
     }
+    return { game: s, events };
+  }
+
+  if (hit.kind === 'brake') {
+    if (!s.runaway) { s.score = onMiss(s.score); events.push({ type: 'miss' }); return { game: s, events }; }
+    const res = hitBrake(s.runaway);
+    s.runaway = res.runaway;
+    s.score = onHit(s.score);
+    events.push({ type: 'brakeHit', hits: s.runaway.hits, need: s.runaway.need }, ...res.events);
     return { game: s, events };
   }
 

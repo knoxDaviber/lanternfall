@@ -331,7 +331,7 @@ export function buildWorld(scene, level, set, opts = {}) {
   if (set === 'town') {
     // art review item 2: cold moon rim from high behind-left of the track start
     // art review item 4: base intensity 0.5 (was 0.35); lightning target unchanged
-    moon = new THREE.DirectionalLight(C.moon, 0.5);
+    moon = new THREE.DirectionalLight(C.moon, 1.2);
     const s0 = frameAt(0);
     moon.position.copy(s0.pos)
       .addScaledVector(s0.dir, -22)      // behind the start
@@ -598,6 +598,31 @@ export function buildWorld(scene, level, set, opts = {}) {
       const m = new THREE.Mesh(g, M.water); m.renderOrder = 1;
       group.add(m); dynamic.water.push({ mesh: m, y: p.y, phase: rnd() * 6 });
     }
+    // B4: a lit lamp every 10 m with an amber dust cone (emissive and additive only: no real lights), falling grit
+    {
+      const lampM = mat({ color: 0x3a2a14, roughness: 0.6, emissive: C.amber, emissiveIntensity: 2.4 });
+      const coneM = new THREE.MeshBasicMaterial({ color: 0xc88a3a, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      dynamic.lamps = [];
+      for (let d = 6; d < totalLen - 2; d += 10) {
+        const f = frameAt(d), side = (Math.floor(d / 10) % 2) ? 1 : -1;
+        const p = f.pos.clone().addScaledVector(f.perp, side * 2.3);
+        const lm = lampM.clone(), cmat = coneM.clone(); // per-lamp materials so the stop 6 scare can put them out one by one
+        const l = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), lm); l.position.set(p.x, p.y + 3.0, p.z); group.add(l);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(1.3, 3.0, 12, 1, true), cmat); c.position.set(p.x, p.y + 1.5, p.z); c.renderOrder = 2; group.add(c);
+        dynamic.lamps.push({ d, lm, cmat, e: lm.emissiveIntensity, o: cmat.opacity });
+      }
+      const N = 160, gp = new Float32Array(N * 3), gv = [];
+      for (let i = 0; i < N; i++) {
+        const f = frameAt(rnd() * totalLen), o = (rnd() - 0.5) * 5;
+        gp[i * 3] = f.pos.x + f.perp.x * o; gp[i * 3 + 1] = f.pos.y + rnd() * 4; gp[i * 3 + 2] = f.pos.z + f.perp.z * o;
+        gv.push(0.15 + rnd() * 0.3);
+      }
+      const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.BufferAttribute(gp, 3));
+      const grit = new THREE.Points(gg, new THREE.PointsMaterial({ color: 0x8a7a66, size: 0.04, transparent: true, opacity: 0.7, depthWrite: false }));
+      grit.frustumCulled = false; group.add(grit);
+      dynamic.grit = { pos: gp, v: gv, geo: gg };
+    }
+
   }
 
   if (set === 'chapel') {
@@ -834,9 +859,20 @@ export function buildWorld(scene, level, set, opts = {}) {
       b.light.intensity = 6 * (0.82 + 0.18 * n);
       if (b.flame) { b.flame.scale.set(1 + n * 0.12, 1 + n * 0.25, 1 + n * 0.12); b.flame.rotation.y = t * 2; }
     }
+    { const k = 1 - (game?.blackout || 0); M.candle.emissiveIntensity = 0.9 * k; M.flame.emissiveIntensity = 2.2 * k; } // B7 blackout: candle flames out
+    if (dynamic.lamps && game?.stopStats?.index === 6) { // B4 scare: the six lamps ahead go out far to near, 1.2 s apart from 3 s
+      const D = (game.level.stops[6].u || 0) * totalLen, since = game.t - game.stopStats.t0;
+      const ahead = dynamic.lamps.filter((l) => l.d >= D).slice(0, 6).reverse();
+      ahead.forEach((l, k) => { const out = THREE.MathUtils.clamp((since - 3 - 1.2 * k) / 0.3, 0, 1); l.lm.emissiveIntensity = l.e * (1 - out); l.cmat.opacity = l.o * (1 - out); });
+    }
+    if (dynamic.grit) { // B4 grit falls and wraps, 4 m
+      const g = dynamic.grit, dt = Math.min(0.1, t - (g.t || t)); g.t = t;
+      for (let i = 0; i < g.v.length; i++) { const y = g.pos[i * 3 + 1] - g.v[i] * dt; g.pos[i * 3 + 1] = y < 0 ? y + 4 : y; }
+      g.geo.attributes.position.needsUpdate = true;
+    }
     // candle / water shimmer
     for (const w of dynamic.water) {
-      if (w.light) { w.mesh.intensity = w.base * (0.75 + 0.25 * Math.sin(t * 9 + w.phase)); continue; }
+      if (w.light) { /* blackout: intensity only, never the light count */ w.mesh.intensity = w.base * (0.75 + 0.25 * Math.sin(t * 9 + w.phase)) * (1 - (game?.blackout || 0)); continue; }
       w.mesh.position.y = w.y + Math.sin(t * 1.7 + w.phase) * 0.012;
     }
     M.water.roughness = 0.08 + 0.05 * (0.5 + 0.5 * Math.sin(t * 0.9));

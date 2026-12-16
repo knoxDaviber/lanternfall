@@ -14,7 +14,7 @@ import { createFeedback } from './ui/feedback.js';
 import { preloadModels } from './gfx/props.js';
 import { preloadBossMesh } from './gfx/bossmesh.js';
 import { preloadTextures } from './gfx/grimetex.js';
-import { CHAPTERS } from './data/chapters.js';
+import { CHAPTERS, migrateSave } from './data/chapters.js';
 import { NOTICES } from './data/notices.js';
 import { makeEndless } from './data/endless.js';
 import { createHints } from './ui/hints.js';
@@ -95,7 +95,7 @@ buckEl.className = 'lf-buck';
 uiRoot.appendChild(buckEl);
 
 const SAVE_KEY = 'lanternfall.save';
-const save = JSON.parse(localStorage.getItem(SAVE_KEY) || '{"unlocked":1,"best":{}}');
+const save = migrateSave((() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)); } catch { return null; } })());
 const persist = () => localStorage.setItem(SAVE_KEY, JSON.stringify(save));
 
 let hard = false; // the Hardened descent, unlocked after finishing
@@ -226,7 +226,9 @@ function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.no
   let game = G.makeGame(level, seed, oil, { hard, easy: !!settings.easy });
   if (atStop > 0) game = { ...game, rider: { u: Math.max(0, level.stops[atStop].u - 10 / game.rail.length), stopIndex: atStop, state: 'moving' } };
   const set = def.set;
-  stage.setFog(set === 'town' ? 0.03 : 0.045, 0x05070a);
+  const LOOK = { town: [0x4a6a9a, 0.35, 0x0b1420], mine: [0x6a4a28, 0.2, 0x0b0805], chapel: [0x7a6238, 0.25, 0x0a0907], cavern: [0x2c4a50, 0.15, 0x05090a] }[set] || [0x3a4660, 0.06, 0x05070a];
+  stage.setFog(set === 'town' ? 0.03 : 0.045, LOOK[2]);
+  stage.setAmbient(LOOK[0], LOOK[1]);
   const houseSlots = [];
   const world = buildWorld(scene, level, set, { houseSlots });
   const props = createProps(scene, level, set, world.occluders, houseSlots);
@@ -337,7 +339,7 @@ function creatureVoices(events, dt) {
 }
 let moments = makeMoments(), slowLeft = 0; // moments.js beats: a stamp each, rare slow motion of the sim step only
 function dispatch(events, dt = 0) {
-  { const m = feedMoments(moments, events, run.game.t); moments = m.state; for (const b of m.moments) { fb.lore(b.stamp, ''); slowLeft = Math.max(slowLeft, b.slow); } }
+  { const m = feedMoments(moments, events, run.game.t); moments = m.state; for (const b of m.moments) { fb.moment(b.stamp); audio.play('m_' + b.kind); slowLeft = Math.max(slowLeft, b.slow); } }
   safe('voices', () => creatureVoices(events, dt));
   for (const ev of events) {
     run.actors.onEvent(ev, run.game);
@@ -414,7 +416,7 @@ function onChapterComplete() {
   save.best[key] = Math.max(save.best[key] || 0, score);
   if (i + 1 >= CHAPTERS.length) save.cleared = true;
   // save v2: best grade of every stop and longest run of kills, per chapter (v1 saves only lack the fields)
-  save.v = 2;
+  save.v = 3;
   const order = 'SABCD', old = (save.grades ||= {})[key] || [];
   save.grades[key] = (run.game.grades || []).map((g, n) => (old[n] && order.indexOf(old[n]) < order.indexOf(g) ? old[n] : g));
   (save.combo ||= {})[key] = Math.max(save.combo[key] || 0, run.game.score.bestStreak || 0);
@@ -670,6 +672,7 @@ function tick(now) {
     const g = run.game;
     placeCamera(dt);
     safe('world', () => run.world.update(dt, g, settings.calmFlash));
+    safe('props', () => run.props.update?.(dt, g));
     safe('actors', () => run.actors.sync(g, dt));
     safe('fx', () => run.fx.sync(g, dt));
     safe('boss', () => run.bossView.sync(g, dt));
@@ -677,7 +680,12 @@ function tick(now) {
     safe('ring', () => { // real countdowns first; else the ring shows the grabber / duel / falling-sign windups (display only)
       if (!run.ring) return;
       let c = (g.counts || []).find((x) => x.state === 'active') || null;
-      if (c) run.ring.ball.userData.hit.id = c.id;
+      const ra = g.runaway && g.runaway.state === 'run' ? g.runaway : null;
+      if (!c && ra) { // the brake lever rides with the cart, 0.9 right, 0.7 up, 2 ahead of the eye
+        const p = new THREE.Vector3(0.9, 0.7 - 0.6 - 1.6, -2).applyQuaternion(camera.quaternion).add(camera.position);
+        c = { state: 'active', kind: 'brake', id: 'brake', need: ra.need - ra.hits, hits: 1, jam: 0, time: ra.time, left: ra.time - ra.t, pos: [p.x, p.y, p.z] };
+      }
+      if (c) { run.ring.ball.userData.hit.id = c.id; run.ring.ball.userData.hit.kind = c.kind === 'brake' ? 'brake' : 'countdown'; }
       else {
         const e = g.enemies.find((x) => x.alive && x.state === 'windup' && (x.type === 'grabber' || x.type === 'duelist'));
         const f = (g.pieces || []).find((x) => x.kind === 'falling' && x.state === 'tell');
@@ -711,7 +719,7 @@ function tick(now) {
       scene.fog.density = 0.045 * (1 - 0.7 * run.dawn);
     }
     stage.setPost({
-      oil01: g.player.oil / 100,
+      oil01: g.player.snuffed ? Math.min(g.player.oil / 100, 0.08) : g.player.oil / 100, // snuffed: the vignette closes
       hurt01: Math.min(1, g.player.hurt / 0.6),
       flash01: run.flash * (settings.calmFlash ? 0.2 : 1),
       gutter01: isGuttering(g.player) ? 1 - g.player.oil / 25 : 0,

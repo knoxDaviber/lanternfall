@@ -90,8 +90,8 @@ const GradeShader = {
 
       // (1) vignette: the hole closes in and goes cold as the oil runs out.
       float oil = clamp(oil01, 0.0, 1.0);
-      float inner = mix(0.2, 0.72, oil);
-      float outer = mix(0.95, 1.6, oil);
+      float inner = mix(0.2, 1.2, oil);
+      float outer = mix(0.95, 2.6, oil);
       float vig = 1.0 - smoothstep(inner, outer, d);
       float dark = 1.0 - vig;
       col = col * vig + vec3(${VOID_COLD[0].toFixed(4)}, ${VOID_COLD[1].toFixed(4)}, ${VOID_COLD[2].toFixed(4)}) * dark * dark;
@@ -203,6 +203,11 @@ export function createStage(canvas) {
     if (typeof opts.grain === 'number') uniforms.grain.value = opts.grain;
   }
 
+  function setAmbient(colorHex, intensity) {
+    hemi.color.set(colorHex);
+    hemi.intensity = intensity;
+  }
+
   function setFog(density, colorHex) {
     if (typeof density === 'number') scene.fog.density = density;
     if (colorHex !== undefined && colorHex !== null) {
@@ -229,6 +234,7 @@ export function createStage(canvas) {
     setPost,
     setQuality,
     setFog,
+    setAmbient,
     resize,
     render
   };

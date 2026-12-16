@@ -147,7 +147,7 @@ export function createViewmodel(camera) {
 
   // flame: cone + sphere, unlit basic material pushed above 1.0 so it blooms
   const matFlame = keep(new THREE.MeshBasicMaterial({ toneMapped: false }));
-  matFlame.color.setRGB(3, 1.8, 0.6); // #ffb347 scaled for bloom
+  matFlame.color.setRGB(1.6, 1.0, 0.35); // #ffb347 scaled for bloom
   const flame = new THREE.Group();
   flame.position.set(0, -0.036, 0);
   lantern.add(flame);

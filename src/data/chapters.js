@@ -16,16 +16,11 @@ function addSpawn(ch, stop, spawn) {
 }
 addSpawn(ch1, -1, { type: 'foreman', at: [1.5, 0, 22], delay: 14 });
 addSpawn(pithead, -1, { type: 'foreman', at: [-2, 0, 22], delay: 4 });
-addSpawn(ch3, 5, { type: 'foreman', at: [0, 0, 18], delay: 8 });
-addSpawn(ch3, -1, { type: 'foreman', at: [3, 0, 22], delay: 20 });
 addSpawn(galleries, -1, { type: 'foreman', at: [0, 0, 20], delay: 12 });
 addSpawn(galleries, -1, { type: 'foreman', at: [-1.5, 0, 24], delay: 28 });
 
 // Shades (smoke wraiths that only move in the dark and can only be hurt in light) in the deep chapters.
 // First taught in the chapel: one, on a quiet stop, with a hanging lamp to hand. The mine above has none.
-addSpawn(ch3, 1, { type: 'shade', at: [0, 0, 22], delay: 8 });
-addSpawn(ch3, 3, { type: 'shade', at: [-4, 0, 20], delay: 4, count: 2, stagger: 3, spread: [8, 0, 0] });
-addSpawn(ch3, 8, { type: 'shade', at: [0, 0, 24], delay: 1, count: 3, stagger: 2.5, spread: [3, 0, 1] });
 addSpawn(galleries, 2, { type: 'shade', at: [0, 0, 22], delay: 2 });
 addSpawn(galleries, 6, { type: 'shade', at: [1, 0, 22], delay: 1, count: 2, stagger: 3, spread: [-2, 0, 1] });
 addSpawn(galleries, 10, { type: 'shade', at: [0, 0, 24], delay: 2, count: 3, stagger: 2, spread: [1.5, 0, 1] });
@@ -44,7 +39,6 @@ const BEHIND = (n, extra = []) => ({
   ],
 });
 insertStop(ch1, 9, 16, { ...BEHIND(2, [{ type: 'lurker', at: [3, 0, -10], delay: 6 }]), frame: 'back', intent: '2 Hollows and 1 Lurker have followed you' });
-insertStop(ch2, 6, 18, BEHIND(4, [{ type: 'lurker', at: [0, 4, -8], delay: 6 }]));
 insertStop(galleries, 8, 18, BEHIND(7, [{ type: 'wailer', at: [0, -0.5, -22], delay: 3 }]));
 insertStop(ch4, 7, 22, BEHIND(8, [{ type: 'foreman', at: [0, 0, -26], delay: 8 }]));
 
@@ -53,7 +47,6 @@ function bumpClocks(ch, secs) {
   for (const seg of ch.track) if (seg.stop && !seg.stop.boss) seg.stop.clock += secs;
 }
 bumpClocks(pithead, 6);
-bumpClocks(ch3, 20);
 bumpClocks(ch4, 18);
 
 // Shootable set pieces (core/events.js). at = [right of the rail, height off the floor, metres up the track].
@@ -74,20 +67,33 @@ function addGrab(ch, stop, side, delay) {
   st.spawns.push({ type: 'grabber', at: [r * Math.cos(yaw) + a * Math.sin(yaw), -0.2, a * Math.cos(yaw) - r * Math.sin(yaw)], delay });
 }
 addGrab(ch1, 8, 1, 12);
+
+// Dressing (props with a story), by stop: model, at = [right, up, ahead] along the track, at is relative to where the stop looks (so it is in view); yaw in degrees off facing the player.
+function addDress(ch, stop, ...items) {
+  const st = ch.track.filter((s) => s.stop)[stop].stop;
+  st.dress = [...(st.dress || []), ...items];
+}
+const dress = (model, at, yaw = 0) => ({ model, at, yaw });
+ch1.track.filter((t) => t.stop)[5].stop.scare = { at: [0, 2.6, 16] }; // the lit window with a figure, seen on the ride in
+addDress(ch1, 0, dress('door_barred', [-2, 0, 6], 20));
+addDress(ch1, 2, dress('lamp_post_dead', [2, 0, 6], 0));
+addDress(ch1, 3, dress('door_barred', [2, 0, 6], -20));
+addDress(ch1, 5, dress('balcony', [-3, 0, 8], 0));
+addDress(ch1, 8, dress('handcart_barricade', [0.5, 0, 6], 15));
+addDress(ch1, 9, dress('table_laid', [-1.5, 0, 5], 10));
+addDress(ch1, 11, dress('washing_line', [0, 0, 7], 0));
+addDress(ch1, 12, dress('lamp_post_dead', [-2, 0, 6], 0));
+addDress(ch2, 0, dress('lamp_board', [-2.5, 0, 6], 90), dress('cage_empty', [2.5, 0, 7], -90));
+addDress(ch2, 3, dress('brick_burst', [-1, 0, 11], 0));
+addDress(ch2, 12, dress('lamp_lattice', [-2.5, 0, 9], 90));
 addGrab(pithead, 3, -1, 6);
 addGrab(pithead, 8, 1, 8);
-addGrab(ch2, 4, 1, 4);
-addGrab(ch2, 9, -1, 6);
-addGrab(ch3, 3, -1, 8);
-addGrab(ch3, 9, 1, 6);
 addGrab(galleries, 2, 1, 5);
 addGrab(galleries, 8, -1, 5);
 addGrab(ch4, 2, -1, 6);
 addGrab(ch4, 7, 1, 8);
 addEvents(ch1, 8, barrel([1.6, 0.52, 9]));
 addEvents(pithead, 4, barrel([-1.6, 0.52, 9]));
-addEvents(ch2, 5, barrel([1.3, 0.52, 8]));
-addEvents(ch3, 5, barrel([-1.6, 0.52, 9]));
 addEvents(galleries, 7, barrel([-1.3, 0.52, 8]));
 addEvents(ch4, 5, barrel([1.6, 0.52, 9]));
 addEvents(ch1, 1, rock([1.2, 5.5, 10], 3, { safe: true, window: 4 }));
@@ -95,10 +101,6 @@ addEvents(ch1, 6, load([0, 3.8, 10]));
 addEvents(ch1, 11, rock([-1.5, 5.5, 11]));
 addEvents(pithead, 2, load([0, 3.8, 10]));
 addEvents(pithead, 6, rock([1.5, 5.5, 10]), rock([-1.5, 5.5, 10], 9));
-addEvents(ch2, 3, rock([0.8, 2.8, 10]));
-addEvents(ch2, 8, load([0, 2.7, 9]));
-addEvents(ch3, 2, load([0, 4, 10]));
-addEvents(ch3, 6, rock([-1.5, 5.5, 10]), rock([1.5, 5.5, 11], 8));
 addEvents(galleries, 4, rock([0.8, 2.8, 10]), rock([-0.8, 2.8, 10], 6), rock([0, 2.8, 11], 8));
 addEvents(galleries, 9, load([0, 2.7, 9]));
 addEvents(ch4, 3, rock([1.5, 5.5, 10]), rock([-1.5, 5.5, 11], 7));
@@ -120,10 +122,8 @@ function addEscort(ch, stop, extra = {}) {
   st.clock += 6;
 }
 addDuel(pithead, 1, { safe: true, tell: 3 });
-addDuel(ch3, 4); // bot deaths per 60: 16 with the duel at stop 1, 8 here
 addDuel(galleries, 6);
 addDuel(ch4, 1);
-addEscort(ch2, 6, { safe: true });
 addEscort(galleries, 3);
 addEscort(ch4, 4);
 
@@ -138,11 +138,22 @@ addChase(ch4, 6, { count: 4 });
 
 // Hanging lamps (core/events.js): shoot the chain, and the fallen lamp lights the ground for the Shades.
 const lamp = (at) => ({ kind: 'lamp', at, delay: 0, tell: 0, radius: 5 });
-addEvents(ch3, 1, lamp([1, 3.2, 11]));
-addEvents(ch3, 3, lamp([-1, 3.2, 11]));
 addEvents(galleries, 2, lamp([1, 3.0, 11]));
 addEvents(ch4, 2, lamp([0, 4, 12]));
 
-export const CHAPTERS = [ch1, pithead, ch2, ch3, galleries, ch4];
+// The pithead (old index 1) left the play order; its file stays for after 1.0.
+export const CHAPTERS = [ch1, ch2, ch3, galleries, ch4];
+
+// Saves from the six-entry list count unlocked chapters by index: drop the pithead's slot. Bests are keyed by id and stay valid.
+export function migrateSave(sv) {
+  const save = sv && typeof sv === 'object' ? sv : { unlocked: 1, best: {} };
+  if ((save.v || 0) < 3) {
+    if (save.unlocked >= 2) save.unlocked -= 1;
+    save.v = 3;
+  }
+  save.unlocked = Math.max(1, Math.min(CHAPTERS.length, Number(save.unlocked) || 1));
+  save.best ||= {};
+  return save;
+}
 // Finds (lore scraps and small rewards), by chapter id; stop = index after the set pieces are in.
 for (const ch of CHAPTERS) ch.finds = FINDS[ch.id];

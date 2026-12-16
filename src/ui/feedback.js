@@ -35,6 +35,8 @@ export function createFeedback(root) {
     "font:italic calc(22px * var(--lf-ui,1))/1.35 'IM Fell English',serif;text-shadow:0 0 6px #000,0 1px 2px #000");
   const stamp = make(layer, 'position:fixed;right:14%;top:24%;width:1.5em;text-align:center;opacity:0;pointer-events:none;color:#c8452f;' +
     "border:5px double currentColor;font:calc(84px * var(--lf-ui,1))/1.4 'IM Fell English SC',serif;text-shadow:0 0 8px #000");
+  const moment = make(layer, 'position:fixed;left:50%;top:16%;transform:translateX(-50%) rotate(-3deg);padding:0 .5em;white-space:nowrap;opacity:0;pointer-events:none;color:#c8452f;' +
+    "border:4px double currentColor;font:calc(56px * var(--lf-ui,1))/1.3 'IM Fell English SC',serif;text-shadow:0 0 8px #000");
   const red = make(layer, full + 'opacity:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(150,20,12,.85))');
   const arc = make(layer, 'position:fixed;left:50%;top:50%;width:46vmin;height:46vmin;margin:-23vmin 0 0 -23vmin;border-radius:50%;opacity:0;' +
     'border:6px solid transparent;border-top-color:#e0321e;pointer-events:none');
@@ -131,6 +133,11 @@ export function createFeedback(root) {
     cover(text) {
       cover.style.display = text ? 'block' : 'none';
       if (text && cover.textContent !== text) cover.textContent = text;
+    },
+    /** a moment's ink stamp, upper third, 0.9 s */
+    moment(text) {
+      moment.textContent = text;
+      fade(moment, [{ opacity: 0, transform: 'translateX(-50%) rotate(-3deg) scale(1.5)' }, { opacity: 1, transform: 'translateX(-50%) rotate(-3deg) scale(1)', offset: 0.12 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], 900);
     },
     /** a found scrap: the words, then how many of the chapter's finds you hold */
     lore(text, count) {
