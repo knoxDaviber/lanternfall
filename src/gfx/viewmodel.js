@@ -445,7 +445,7 @@ export function createViewmodel(camera) {
     lanternLight.distance = dist;
     lanternLight.decay = 0.8; // claude: flatter falloff: less blow-out at arm's length
     let inten = 26 * flick; // claude: linear decay (set below) so the light reaches the radius edge
-    if (flareT > 0) inten *= 2.5;
+    if (flareT > 0) inten *= calmFlash ? 1.3 : 2.5; // no-flash: the flare lifts the lantern by 20% of the usual rise
     if (!alive || player?.shut || player?.snuffed) inten = 0; // hooded
     lanternLight.intensity = inten;
     lanternLight.visible = true; // never hide it: the only shadow light, hiding it recompiled 34 shaders (P1); intensity 0 is dark enough

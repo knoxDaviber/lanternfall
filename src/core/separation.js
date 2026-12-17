@@ -86,7 +86,11 @@ export function separate(enemies, opts) {
       if (!(dist < gap)) continue;
 
       const overlap = gap - dist;
-      const share = b.move ? overlap / 2 : overlap;
+      let share = b.move ? overlap / 2 : overlap;
+      if (b.move && player) { // right of way: the one nearer the player keeps walking, the one behind gives way
+        const da = Math.hypot(player[0] - x, player[2] - z), db = Math.hypot(player[0] - q[0], player[2] - q[2]);
+        if (da < db - 0.05) share = overlap * 0.2; else if (da > db + 0.05) share = overlap;
+      }
 
       let rx, rz;
       if (dist < EPS) {

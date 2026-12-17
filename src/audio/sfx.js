@@ -20,7 +20,7 @@ const LOOP_RAMP = 0.3; // seconds, per spec
 const SCHED_AHEAD = 0.25; // seconds of lookahead for clock-scheduled layers
 
 // Output ceiling: stacked one-shots overshoot the compressor. Untouched below `knee`, never above `ceil`.
-export function limiterCurve(n = 4097, knee = 0.8, ceil = 0.98) {
+export function limiterCurve(n = 4097, knee = 0.8, ceil = 0.891) {
   return Float32Array.from({ length: n }, (_, i) => {
     const x = (i / (n - 1)) * 2 - 1, a = Math.abs(x);
     return a <= knee ? x : Math.sign(x) * (knee + (ceil - knee) * Math.tanh((a - knee) / (ceil - knee)));
@@ -702,6 +702,28 @@ export function createAudio() {
     grabDrop: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.25, a: 0.001, type: 'lowpass', freq: 600, freqTo: 100, q: 1, gain: 0.6, wet: 0.3 }); },
     grabGulp: () => { blip(260, 90, 0.35, 0.5, 'sine'); blip(200, 60, 0.3, 0.4, 'sine', 0.15); },
     secretTick: () => { blip(2600, 2400, 0.05, 0.04, 'sine'); }, // P9: one soft tick when a secret is in the open
+    // D1: every event the core emits gets a sound (or is listed as silent in test/mix.test.js)
+    bossTelegraph: () => { blip(70, 140, 0.45, 0.6, 'sawtooth'); },
+    bossSummon: () => { blip(180, 90, 0.35, 0.5, 'sawtooth'); noiseBurst({ dur: 0.4, a: 0.05, type: 'bandpass', freq: 600, freqTo: 200, q: 2, gain: 0.25 }); },
+    bossSpit: () => { noiseBurst({ dur: 0.2, a: 0.005, type: 'bandpass', freq: 1400, freqTo: 500, q: 2, gain: 0.3 }); },
+    bossDrain: () => { blip(300, 60, 0.3, 0.9, 'sine'); },
+    bossSnuff: () => { noiseBurst({ dur: 0.35, a: 0.002, type: 'lowpass', freq: 800, freqTo: 80, q: 1, gain: 0.4 }); },
+    bossDead: () => { blip(160, 30, 0.5, 2.2, 'sawtooth'); noiseBurst({ dur: 1.6, a: 0.01, type: 'lowpass', freq: 600, freqTo: 60, q: 1, gain: 0.4 }); },
+    heartHit: () => { blip(95, 50, 0.5, 0.25, 'sine'); },
+    heartHurt: () => { blip(110, 40, 0.55, 0.4, 'sine'); noiseBurst({ dur: 0.15, a: 0.001, type: 'lowpass', freq: 900, freqTo: 200, q: 1, gain: 0.3 }); },
+    heartChip: () => { click(1800, 0.3, 0, 10); blip(140, 120, 0.2, 0.1, 'sine'); },
+    heartBroken: () => { click(900, 0.6, 0, 6); blip(80, 30, 0.5, 0.7, 'sine'); },
+    heartShielded: () => { click(3200, 0.4, 0, 14); blip(500, 480, 0.15, 0.2); },
+    windupKill: () => { blip(660, 990, 0.3, 0.18); },
+    windupBreak: () => { blip(520, 780, 0.25, 0.15); },
+    pursuerStart: () => { blip(55, 45, 0.5, 1.4, 'sawtooth'); noiseBurst({ dur: 1.2, a: 0.3, type: 'lowpass', freq: 200, freqTo: 120, q: 1, gain: 0.3 }); },
+    levelComplete: () => { blip(262, 262, 0.3, 1.2, 'sine'); blip(330, 330, 0.25, 1.2, 'sine', 0.15); blip(392, 392, 0.25, 1.4, 'sine', 0.3); },
+    lit: () => { noiseBurst({ dur: 0.25, a: 0.02, type: 'bandpass', freq: 500, freqTo: 1400, q: 1, gain: 0.2 }); },
+    dispel: () => { noiseBurst({ dur: 0.3, a: 0.01, type: 'highpass', freq: 1200, freqTo: 400, q: 1, gain: 0.2 }); },
+    snuffEnd: () => { blip(200, 400, 0.2, 0.3); },
+    leverFound: () => { click(2400, 0.4, 0, 12); },
+    crawlTell: () => { noiseBurst({ dur: 0.3, a: 0.05, type: 'bandpass', freq: 300, freqTo: 700, q: 3, gain: 0.25 }); },
+    spitSplash: () => { noiseBurst({ dur: 0.12, a: 0.002, type: 'bandpass', freq: 1000, freqTo: 400, q: 2, gain: 0.25 }); },
     untouched: () => { blip(220, 218, 0.9, 0.4, 'sine'); blip(110, 109, 1.2, 0.35, 'sine', 0.05); },
     streakBroken: () => { blip(90, 40, 0.5, 0.6, 'sawtooth'); noiseBurst({ t0: ctx.currentTime, dur: 0.4, a: 0.001, type: 'lowpass', freq: 400, freqTo: 60, q: 1, gain: 0.5 }); },
     wallHit: () => { noiseBurst({ t0: ctx.currentTime + 0.05, dur: 0.09, a: 0.001, type: 'lowpass', freq: 1500, freqTo: 300, q: 1, gain: 0.3, wet: 0.3 }); },

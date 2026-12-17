@@ -2,6 +2,7 @@
 import * as G from '../core/game.js';
 import { PLAYER, canFlare } from '../core/player.js';
 import { moveAim } from '../ui/settings.js';
+import { noteDevice } from './gamepad.js';
 
 export function createFlow(ctx) {
   const { canvas, mouse, input, audio, fb, hud, shooter } = ctx;
@@ -31,6 +32,16 @@ export function createFlow(ctx) {
     input.flare = true;
     fb.say(`Flare  \u2212${PLAYER.flareCost} oz`, '#ffd08a');
   }
+  function swapWeapon(name) { // name null: next weapon
+    if (!ctx.run || paused) return;
+    const g = ctx.run.game, r = name ? G.setWeapon(g, name) : G.cycleWeapon(g);
+    if (r !== g) { ctx.run.game = r; audio.play('reload'); } else if (g.player.duck < 0.5) refuse('Duck to change weapon');
+  }
+  function togglePause() {
+    if (!(ctx.run && !ctx.loading && ctx.run.game.phase !== 'dead' && ctx.run.game.phase !== 'complete')) return;
+    setPaused(!paused);
+    paused ? ctx.screens.showPause?.() : ctx.screens.hideAll?.();
+  }
   // Pointer lock while playing: the OS cursor can't leave the window; a virtual cursor is clamped to the screen.
   const locked = () => document.pointerLockElement === canvas;
   function setAim(x, y) {
@@ -39,6 +50,7 @@ export function createFlow(ctx) {
     hud.aim?.(mouse.x, mouse.y);
   }
   addEventListener('mousemove', (e) => {
+    noteDevice('kbm');
     if (locked()) { const p = moveAim(mouse, e.movementX, e.movementY, ctx.settings, innerWidth, innerHeight); setAim(p.x, p.y); }
     else setAim(e.clientX, e.clientY);
   });
@@ -47,7 +59,7 @@ export function createFlow(ctx) {
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('mousedown', (e) => {
-    audio.resume();
+    noteDevice('kbm'); audio.resume();
     if (!ctx.run || paused) return;
     if (!locked()) { grabMouse(); setAim(e.clientX, e.clientY); }
     if (e.button === 0) shooter.shoot();
@@ -56,13 +68,12 @@ export function createFlow(ctx) {
   });
   addEventListener('mouseup', (e) => { if (e.button === 2) input.duckMouse = false; });
   addEventListener('keydown', (e) => {
+    noteDevice('kbm');
     if (e.code === 'Space') { input.duckKey = true; e.preventDefault(); }
     if (e.code === 'KeyE') input.shut = true;
     if (ctx.run && !paused && !e.repeat && (e.code === 'Tab' || e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3')) {
       e.preventDefault();
-      const g = ctx.run.game, name = ['revolver', 'scattergun', 'lever'][+e.code.slice(-1) - 1];
-      const r = e.code === 'Tab' ? G.cycleWeapon(g) : G.setWeapon(g, name);
-      if (r !== g) { ctx.run.game = r; audio.play('reload'); } else if (g.player.duck < 0.5) refuse('Duck to change weapon');
+      swapWeapon(e.code === 'Tab' ? null : ['revolver', 'scattergun', 'lever'][+e.code.slice(-1) - 1]);
     }
     if ((e.code === 'KeyQ' || e.code === 'KeyF') && !e.repeat) wantFlare();
     if ((e.code === 'Escape' || e.code === 'KeyP') && ctx.run && !ctx.loading && ctx.run.game.phase !== 'dead' && ctx.run.game.phase !== 'complete') {
@@ -73,5 +84,5 @@ export function createFlow(ctx) {
   addEventListener('keyup', (e) => { if (e.code === 'Space') input.duckKey = false; if (e.code === 'KeyE') input.shut = false; });
   addEventListener('blur', () => { input.duckKey = input.duckMouse = input.shut = false; if (ctx.run && !paused) { setPaused(true); ctx.screens.showPause?.(); } });
 
-  return { get paused() { return paused; }, setPaused, grabMouse, setAim, refuse };
+  return { get paused() { return paused; }, setPaused, grabMouse, setAim, refuse, wantFlare, swapWeapon, togglePause };
 }

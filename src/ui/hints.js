@@ -1,5 +1,6 @@
 // One-time contextual hints (each shown once per save), bottom centre, period voice.
 import { LESSON_TEXT } from '../core/lessons.js';
+import { padify } from '../play/gamepad.js';
 const KEY = 'lanternfall.hints';
 const TEXT = {
   ...LESSON_TEXT,
@@ -33,7 +34,7 @@ export function createHints(root) {
     } else if (on && !stuck && !seen.has(id)) {
       seen.add(id); localStorage.setItem(KEY, JSON.stringify([...seen]));
       stuck = id; stuckT = performance.now(); clearTimeout(timer); timer = 0; queue.length = 0;
-      el.textContent = TEXT[id]; el.classList.add('on');
+      el.textContent = padify(TEXT[id]); el.classList.add('on');
     }
   }
   function show(id) {
@@ -42,12 +43,12 @@ export function createHints(root) {
     if (id === 'beam' || id === 'spit') { // urgent: jumps the queue and replaces what is showing
       stuck = null; queue.length = 0; clearTimeout(timer);
       localStorage.setItem(KEY, JSON.stringify([...seen]));
-      el.textContent = TEXT[id]; el.classList.add('on');
+      el.textContent = padify(TEXT[id]); el.classList.add('on');
       timer = setTimeout(() => { el.classList.remove('on'); timer = setTimeout(next, 500); }, 4200);
       return;
     }
     localStorage.setItem(KEY, JSON.stringify([...seen]));
-    queue.push(TEXT[id]);
+    queue.push(padify(TEXT[id]));
     if (!timer) next();
   }
   function next() {

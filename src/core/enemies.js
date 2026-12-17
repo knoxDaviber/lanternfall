@@ -225,14 +225,14 @@ export function updateEnemy(e, dt, world) {
       const d = groundDist(n.pos, to0);
       if (goal && d <= Math.max(speed * dt, 0.1)) {
         n.wp = (n.wp || 0) + 1;
-        n.t = t;
+        n.t = t; n.why = 'goal';
       } else if (!goal && d <= (def.reach || 1.6) && !(w.slots && MELEE.has(n.type) && !(w.inFront(n.pos) && w.slots.n < MAX_FRONT))) {
         n.state = 'windup';
         n.t = 0;
         n.windup = 0;
         if (w.slots && MELEE.has(n.type)) w.slots.n++;
       } else if (!goal && w.slots && MELEE.has(n.type) && w.slots.n >= MAX_FRONT && d <= WAIT_DIST) {
-        n.t = t; // the front is full: wait out here, in the picture
+        n.t = t; n.why = 'full'; // the front is full: wait out here, in the picture
       } else if (d > 1e-6) {
         // round crates and rubble when the world knows about them, else straight at the player
         const to = world.steer && world.steer(n.pos, to0, speed, dt);
@@ -245,9 +245,9 @@ export function updateEnemy(e, dt, world) {
           y = y > gy ? Math.max(gy, y - v) : Math.min(gy, y + v);
         }
         n.pos = [n.pos[0] + step[0], y, n.pos[2] + step[2]];
-        n.t = t;
+        n.t = t; n.why = Math.hypot(step[0], step[2]) < 0.01 ? 'steer' : 'move';
       } else {
-        n.t = t;
+        n.t = t; n.why = 'goal';
       }
       break;
     }

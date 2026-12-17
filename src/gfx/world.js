@@ -56,6 +56,22 @@ function lampSilTex() {
   return new THREE.CanvasTexture(cv);
 }
 
+// Soft glow behind the Great Lamp: alpha 0 at the rim (smooth falloff), peak HAZE_PEAK. Pure so it can be tested.
+export const HAZE_PEAK = 0.3;
+export function hazeAlpha(n = 64) {
+  const out = new Float32Array(n * n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const r = Math.min(1, Math.hypot((x + 0.5) / n - 0.5, (y + 0.5) / n - 0.5) * 2);
+    const t = 1 - r; out[y * n + x] = HAZE_PEAK * t * t * (3 - 2 * t);
+  }
+  return out;
+}
+function hazeCanvas() {
+  const n = 64, cv = document.createElement('canvas'); cv.width = cv.height = n;
+  const cx = cv.getContext('2d'), img = cx.createImageData(n, n), al = hazeAlpha(n);
+  for (let i = 0; i < n * n; i++) { img.data[i * 4] = 255; img.data[i * 4 + 1] = 150; img.data[i * 4 + 2] = 60; img.data[i * 4 + 3] = Math.round(al[i] * 255); }
+  cx.putImageData(img, 0, 0); return cv;
+}
 export function buildWorld(scene, level, set, opts = {}) {
   const rnd = mulberry32(seedOf(level && level.id));
   const pts = (level && level.points && level.points.length > 1 ? level.points : [
@@ -827,13 +843,10 @@ export function buildWorld(scene, level, set, opts = {}) {
       sil.position.set(p.x, p.y - 9, p.z); sil.lookAt(f.pos.x, p.y - 9, f.pos.z); sil.frustumCulled = false;
       group.add(sil); lampOutline = true;
       if (typeof document !== 'undefined') { // a faint warm haze just behind it so the black shape stands out against the dark
-        const cv = document.createElement('canvas'); cv.width = cv.height = 64;
-        const cx = cv.getContext('2d'), gr = cx.createRadialGradient(32, 32, 2, 32, 32, 32);
-        gr.addColorStop(0, 'rgba(255,150,60,0.55)'); gr.addColorStop(1, 'rgba(255,150,60,0)');
-        cx.fillStyle = gr; cx.fillRect(0, 0, 64, 64);
-        const haze = new THREE.Mesh(new THREE.PlaneGeometry(40, 60), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide }));
+        const haze = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(hazeCanvas()), transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, fog: false }));
         const dir = new THREE.Vector3(p.x - f.pos.x, 0, p.z - f.pos.z).normalize();
-        haze.position.set(p.x + dir.x * 1.5, p.y - 9, p.z + dir.z * 1.5); haze.lookAt(f.pos.x, p.y - 9, f.pos.z); haze.frustumCulled = false;
+        haze.scale.set(34, 46, 1);
+        haze.position.set(p.x + dir.x * 1.5, p.y - 9, p.z + dir.z * 1.5); haze.frustumCulled = false;
         haze.renderOrder = -1;
         group.add(haze);
       }

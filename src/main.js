@@ -13,6 +13,10 @@ import { snapshot, restore, checkpointAt } from './core/checkpoint.js';
 import { BASE_FOV } from './core/framing.js';
 import { lightTells } from './core/lighttells.js';
 import { voiceCues } from './audio/voices.js';
+import { createGamepad, nearTarget } from './play/gamepad.js';
+import { install as installTouch } from './play/touch.js';
+import { qualityFor } from './gfx/quality.js';
+import { musicInput } from './audio/music.js';
 import { frameStats, pickQuality } from './core/lagstats.js';
 import { sampleRail } from './core/rail.js';
 import { createCart } from './gfx/cart.js';
@@ -74,6 +78,7 @@ vmScene.add(vmKey);
   vmScene.environmentIntensity = 0.45;
 }
 const vm = createViewmodel(vmCam);
+const phoneTier = qualityFor({ coarse: matchMedia('(pointer: coarse)').matches, dpr: devicePixelRatio, width: innerWidth });
 const cart = createCart(vmCam);
 const vmGlow = new THREE.PointLight(0xff8a2a, 0.5, 1.6, 2);
 vmGlow.position.set(-0.2, -0.12, -0.42);
@@ -82,9 +87,9 @@ const lanternLight = vm.lanternLight;
 if (lanternLight) {
   camera.add(lanternLight); lanternLight.position.set(-0.3, -0.15, -0.5);
   // Lantern shadows: Hollows throw long shadows up the walls (only actors cast; the world receives).
-  stage.renderer.shadowMap.enabled = true;
+  stage.renderer.shadowMap.enabled = phoneTier.shadows;
   stage.renderer.shadowMap.type = THREE.PCFShadowMap;
-  lanternLight.castShadow = true;
+  lanternLight.castShadow = phoneTier.shadows;
   lanternLight.shadow.mapSize.set(512, 512);
   lanternLight.shadow.camera.near = 0.3;
   lanternLight.shadow.camera.far = 30;
@@ -126,7 +131,7 @@ const QUALITY = [
 let quality = QUALITY[2];
 const GRAPHICS_SET = 'lanternfall.graphicsSet'; // the player or the first-visit timing has chosen
 function applySettings() {
-  const q = QUALITY[settings.quality] || QUALITY[2];
+  const q = phoneTier.tier === 'phone' ? phoneTier : QUALITY[settings.quality] || QUALITY[2];
   if (q !== quality) { quality = q; stage.setQuality(q); }
   audio.setVolume?.(settings.volume, settings.sfx);
   stage.setPost({ grain: settings.grain });
@@ -163,8 +168,10 @@ const shooter = createShooter({
   refuse: (text, sound) => flow.refuse(text, sound),
 });
 const { pick, pickTargets } = shooter;
+const pollPad = createGamepad({ input, near: padNear, paused: () => flow.paused, pause: () => flow.togglePause(), moveAim: (dx, dy) => flow.setAim(mouse.x + dx, mouse.y + dy), fire: () => shooter.shoot(), flare: () => flow.wantFlare(), swap: () => flow.swapWeapon(null) });
 const flow = createFlow({ canvas, mouse, settings, input, audio, fb, hud, shooter, screens, get run() { return run; }, get loading() { return loading; } });
 const { setPaused, grabMouse, setAim } = flow;
+installTouch({ canvas, camera, THREE, input, flow, shooter, audio, hasRun: () => !!run });
 const placeCamera = (dt) => placeCam(run, dt, { camera, mouse, settings });
 
 // Title backdrop: the dead town drifting past in the rain, a few eyes in the dark, no lantern.
@@ -587,7 +594,7 @@ function scorePop(ev, g) {
 // First visit: time this chapter's scene and pick the graphics level, behind the loading screen.
 async function autoQuality() {
   // a saved Low or Medium from before this existed was the player's own choice
-  if (localStorage.getItem(GRAPHICS_SET) || document.hidden || settings.quality < 2) return;
+  if (phoneTier.tier === 'phone' || localStorage.getItem(GRAPHICS_SET) || document.hidden || settings.quality < 2) return;
   const gl = stage.renderer.getContext(), px = new Uint8Array(4), costs = [];
   for (let q = 2; q > 0; q--) {
     settings.quality = q; applySettings(); stage.resize(); balanceLights();
@@ -663,18 +670,7 @@ function drawOnce(objects = []) {
   for (const m of culled) m.frustumCulled = true;
 }
 
-// what the score should be doing right now (audio/music.js)
-function musicInput() {
-  const g = run?.game;
-  if (!g) return { screen: 'title' };
-  const live = (g.enemies || []).filter((e) => e.alive && e.state !== 'waiting');
-  const boss = !!g.boss?.alive;
-  const quiet = !boss && g.level.stops?.some((s, i) => s.posts && g.rider.stopIndex >= i); // the walk to the Wick-Mother: no music
-  return {
-    screen: g.phase === 'dead' ? 'dead' : 'play', set: quiet ? null : run.def.set, boss, enemies: live.length,
-    duck: live.some((e) => e.state === 'inhale') || (boss && g.boss.state === 'windup' && g.boss.attack === 'sweep'),
-  };
-}
+function musicIn() { return musicInput(run?.game, run?.def.set); } // what the score should be doing right now (audio/music.js)
 
 // ---- loop ----
 // One module throwing must not freeze the rest of the frame; log each failing module once.
@@ -719,15 +715,23 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (!manual) tick(now);
 }
+const padRay = new THREE.Raycaster();
+function padNear() { // the aim is within 4 degrees of a live enemy: the stick slows down
+  if (!run) return false;
+  padRay.setFromCamera(mouse.ndc, camera);
+  const o = padRay.ray.origin, d = padRay.ray.direction;
+  return nearTarget([o.x, o.y, o.z], [d.x, d.y, d.z], (run.game.enemies || []).filter((e) => e.alive && e.state !== 'waiting').map((e) => [e.pos[0], e.pos[1] + 1, e.pos[2]]));
+}
 function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  try { pollPad(dt); } catch (e) { /* a bad pad must never stop the frame */ }
   if (run && !flow.paused) {
     if (slowLeft > 0) slowLeft -= dt;
     acc += slowLeft > 0 ? dt * 0.35 : dt;
     let steps = 0;
     while (acc >= STEP && steps < 5) {
-      input.duck = input.duckKey || input.duckMouse;
+      input.duck = input.duckKey || input.duckMouse || !!input.duckPad || !!input.duckTouch;
       input.view = viewCone();
       const r = G.updateGame(run.game, STEP, input);
       run.game = r.game;
@@ -747,7 +751,7 @@ function tick(now) {
     warnThreats();
   }
   vmScene.visible = !!run; // no hands over the title backdrop
-  safe('music', () => audio.music?.(musicInput(), dt, settings.music));
+  safe('music', () => audio.music?.(musicIn(), dt, settings.music));
   if (!run && attract) safe('attract', () => updateAttract(dt));
   if (run) {
     const g = run.game;
@@ -869,4 +873,4 @@ requestAnimationFrame(frame);
 screens.showTitle?.();
 startAttract();
 loadEl.hidden = true;
-window.__lf = { get run() { return run; }, mods: { createActors, createFx, createBossView, createSetPieces, makeRing }, scene, startChapter, loadRun, continueRun, step(ms) { manual = true; tick(last + ms); }, resume() { manual = false; last = performance.now(); }, stage, vm, THREE, G, dispatch, hints, audio, pick, pickTargets, shoot: () => shooter.shoot(), placeCamera, mouse, setPaused, zones: showZones }; // debug handle
+window.__lf = { screens, get run() { return run; }, mods: { createActors, createFx, createBossView, createSetPieces, makeRing }, scene, startChapter, loadRun, continueRun, step(ms) { manual = true; tick(last + ms); }, resume() { manual = false; last = performance.now(); }, stage, vm, THREE, G, dispatch, hints, audio, pick, pickTargets, shoot: () => shooter.shoot(), placeCamera, mouse, setPaused, zones: showZones }; // debug handle

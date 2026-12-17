@@ -13,7 +13,7 @@ export function stillStep(acc, enemies, dt, seen) {
     }
     const run = still ? prev.run + dt : 0;
     const worst = Math.max(prev ? prev.worst : 0, run);
-    next[e.id] = { type: e.type, pos: [e.pos[0], e.pos[1], e.pos[2]], run, worst, state: run > (prev ? prev.worst : 0) ? e.state : prev?.state };
+    next[e.id] = { type: e.type, pos: [e.pos[0], e.pos[1], e.pos[2]], run, worst, state: run > (prev ? prev.worst : 0) ? e.state : prev?.state, why: run > (prev ? prev.worst : 0) ? e.why : prev?.why };
   }
   return next;
 }
@@ -21,7 +21,7 @@ export function stillStep(acc, enemies, dt, seen) {
 /** the state each enemy type was in while still the longest */
 export function stillStates(acc) {
   const out = {};
-  for (const x of Object.values(acc)) if (!out[x.type] || x.worst > out[x.type].worst) out[x.type] = { worst: x.worst, state: x.state };
+  for (const x of Object.values(acc)) if (!out[x.type] || x.worst > out[x.type].worst) out[x.type] = { worst: x.worst, state: x.state, why: x.why };
   return out;
 }
 

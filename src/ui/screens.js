@@ -80,6 +80,7 @@ const NOTICE_LINES = [
   'Those who went below have not come up.',
 ];
 
+import { padify } from '../play/gamepad.js';
 const CONTROLS_NOTE =
   'Mouse to aim · Left click to fire · Hold Space or right mouse to duck and reload · ' +
   'Q to flare the lamp · Hold E to shutter it · Esc to pause';
@@ -280,7 +281,7 @@ export function createScreens(root, handlers) {
       }
       page.appendChild(nav);
 
-      page.appendChild(el('p', 'lf-scr-controls', CONTROLS_NOTE));
+      page.appendChild(el('p', 'lf-scr-controls', padify(CONTROLS_NOTE)));
       page.appendChild(el('p', 'lf-scr-controls', 'Music made with ACE-Step 1.5 XL, creature sounds with Stable Audio 3, textures with FLUX (AI-generated).'));
 
       // Enter starts the descent, unless a link already has focus (its own
@@ -388,7 +389,7 @@ export function createScreens(root, handlers) {
         if (typeof h.onQuit === 'function') h.onQuit();
       }));
       page.appendChild(nav);
-      page.appendChild(el('p', 'lf-scr-controls', CONTROLS_NOTE)); // claude: controls reminder while paused
+      page.appendChild(el('p', 'lf-scr-controls', padify(CONTROLS_NOTE))); // claude: controls reminder while paused
     });
   }
 

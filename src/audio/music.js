@@ -2,6 +2,22 @@ export const MUSIC_FILES = ['title', 'town', 'mine', 'chapel', 'cavern', 'combat
 
 const SET_NAMES = new Set(['town', 'mine', 'chapel', 'cavern']);
 
+export const DUCK = 0.5; // 6 dB under wind-ups and set pieces
+
+/** What the score should be doing right now. Pure: reads the game, the chapter's set name and nothing else. */
+export function musicInput(g, set) {
+  if (!g) return { screen: 'title' };
+  const live = (g.enemies || []).filter((e) => e.alive && e.state !== 'waiting');
+  const boss = !!g.boss?.alive;
+  const stop = g.level?.stops?.[g.rider?.stopIndex];
+  const hush = !boss && (g.level?.stops?.some((s, i) => s.posts && g.rider.stopIndex >= i) || (g.phase === 'stop' && /^scare/.test(stop?.intent || ''))); // the walk to the Wick-Mother, and scare stops: silence
+  return {
+    screen: g.phase === 'dead' ? 'dead' : 'play', set: hush ? null : set, boss, enemies: live.length,
+    wicks: g.streak?.wicks || 0,
+    duck: live.some((e) => e.state === 'inhale' || e.state === 'windup') || (g.pieces || []).length > 0 || (boss && g.boss.state === 'windup' && g.boss.attack === 'sweep'),
+  };
+}
+
 export function makeMusic() {
   return { track: null, combat: 0, duck: 1, sting: false, screen: null };
 }
@@ -15,12 +31,13 @@ export function musicStep(state, input, dt) {
     else if (SET_NAMES.has(input.set)) track = input.set;
   }
 
-  const combatTarget = input.screen === 'play' && !input.boss ? Math.min(1, input.enemies / 4) : 0;
+  const streakLayer = (input.wicks || 0) >= 3 ? 0.35 : 0; // a run of untouched stops keeps the combat layer faintly alive
+  const combatTarget = input.screen === 'play' && !input.boss && input.set ? Math.max(streakLayer, Math.min(1, input.enemies / 4)) : 0;
   let combat = state.combat;
   if (combat < combatTarget) combat = Math.min(combatTarget, combat + 1.0 * dt);
   else if (combat > combatTarget) combat = Math.max(combatTarget, combat - 0.25 * dt);
 
-  const duckTarget = input.duck ? 0.4 : 1;
+  const duckTarget = input.duck ? DUCK : 1;
   let duck = state.duck;
   if (duck > duckTarget) duck = Math.max(duckTarget, duck - 4 * dt);
   else if (duck < duckTarget) duck = Math.min(duckTarget, duck + 0.6 * dt);
