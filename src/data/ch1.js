@@ -30,7 +30,7 @@ export default {
   set: 'town',
   outdoor: true,
   flank: 1,
-  dmgScale: 1.5,
+  dmgScale: 0.9,
   dropScale: 0.5,
   speed: 4.5,
 
@@ -55,7 +55,7 @@ export default {
       len: 22, turn: -12, climb: 0.5,
       stop: {
         clock: 42,
-        frame: 'front', intent: 'learn the ring: shoot the sign before it drops (safe the first time)',
+        frame: 'front', intent: 'learn the ring: shoot the sign before it drops',
         look: [2, 1.6, 12],
         braziers: [{ id: 'g2a', at: [5.5, 0, 8], radius: 5 }],
         spawns: [

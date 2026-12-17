@@ -70,7 +70,9 @@ export function updateDirector(dir, dt) {
   const spawnNow = [];
   const pending = [];
   const alive = dir.alive.slice();
-  for (const def of dir.pending) {
+  const ripples = []; // a hollow rising from the water shows rings 0.8 s before it appears
+  for (let def of dir.pending) {
+    if (def.pos && def.pos[1] < -1 && !def.rippled && def.delay - 0.8 <= t && def.delay > t) { ripples.push([def.pos[0], def.pos[1], def.pos[2]]); def = { ...def, rippled: true }; }
     if (def.delay <= t) {
       spawnNow.push({ ...def });
       if (!NON_COUNTING.has(def.type)) alive.push(def.id);
@@ -78,7 +80,7 @@ export function updateDirector(dir, dt) {
       pending.push(def);
     }
   }
-  return { director: { ...dir, t, pending, alive, timeLeft }, spawnNow, timeLeft };
+  return { director: { ...dir, t, pending, alive, timeLeft }, spawnNow, timeLeft, ripples };
 }
 
 export function onEnemyRemoved(dir, id) {

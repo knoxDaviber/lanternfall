@@ -10,6 +10,7 @@
 
 import { createSampleBank, seamless } from './samples.js';
 import { createMusicPlayer, makeMusic, musicStep } from './music.js';
+import { runawayFeel } from '../core/runawayshow.js';
 
 const MASTER_LEVEL = 0.45; // playtest: 0.8 blasted the player at first launch
 const REVERB_SEND_LEVEL = 0.25;
@@ -697,6 +698,12 @@ export function createAudio() {
     hit: () => { click(2100, 0.5); blip(900, 600, 0.12, 0.05); },
     killConfirm: () => { click(1500, 0.4); blip(330, 110, 0.3, 0.16, 'sine'); },
     headshotDing: () => { blip(1568, 1568, 0.14, 0.35, 'sine'); blip(2349, 2349, 0.08, 0.3, 'sine', 0.03); },
+    grabBang: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.18, a: 0.001, type: 'bandpass', freq: 900, freqTo: 300, q: 4, gain: 0.7, wet: 0.3 }); blip(180, 70, 0.2, 0.5, 'square'); },
+    grabDrop: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.25, a: 0.001, type: 'lowpass', freq: 600, freqTo: 100, q: 1, gain: 0.6, wet: 0.3 }); },
+    grabGulp: () => { blip(260, 90, 0.35, 0.5, 'sine'); blip(200, 60, 0.3, 0.4, 'sine', 0.15); },
+    secretTick: () => { blip(2600, 2400, 0.05, 0.04, 'sine'); }, // P9: one soft tick when a secret is in the open
+    untouched: () => { blip(220, 218, 0.9, 0.4, 'sine'); blip(110, 109, 1.2, 0.35, 'sine', 0.05); },
+    streakBroken: () => { blip(90, 40, 0.5, 0.6, 'sawtooth'); noiseBurst({ t0: ctx.currentTime, dur: 0.4, a: 0.001, type: 'lowpass', freq: 400, freqTo: 60, q: 1, gain: 0.5 }); },
     wallHit: () => { noiseBurst({ t0: ctx.currentTime + 0.05, dur: 0.09, a: 0.001, type: 'lowpass', freq: 1500, freqTo: 300, q: 1, gain: 0.3, wet: 0.3 }); },
     denied: () => { blip(150, 140, 0.2, 0.07, 'square'); blip(120, 110, 0.2, 0.09, 'square', 0.1); },
     blocked: () => { click(3200, 0.45, 0, 14); blip(620, 590, 0.16, 0.25); },
@@ -706,6 +713,11 @@ export function createAudio() {
     hitCloth: () => { blip(110, 60, 0.09, 0.3, 'triangle'); },
     whizz: () => { blip(2400, 700, 0.14, 0.12, 'sine'); },
     noEffect: () => { blip(620, 590, 0.16, 0.45); },
+    pursuerReach: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.7, a: 0.2, type: 'lowpass', freq: 160, freqTo: 80, q: 1, gain: 0.7 }); blip(60, 40, 0.7, 0.4, 'sine'); },
+    pursuerHurt: () => { blip(320, 90, 0.2, 0.4, 'sawtooth'); },
+    pursuerDull: () => { blip(180, 170, 0.12, 0.3, 'square'); },
+    pursuerBite: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.35, a: 0.005, type: 'lowpass', freq: 400, q: 1, gain: 0.7 }); },
+    pursuerBurnt: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.6, a: 0.02, type: 'highpass', freq: 2500, q: 1, gain: 0.35 }); },
     beamWarn: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.5, a: 0.05, type: 'lowpass', freq: 500, q: 2, gain: 0.3 }); },
     beamHit: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.3, a: 0.005, type: 'lowpass', freq: 250, q: 1, gain: 0.6 }); },
     shutter: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.12, a: 0.005, type: 'bandpass', freq: 1800, q: 3, gain: 0.25 }); },
@@ -979,7 +991,8 @@ export function createAudio() {
     }
 
     // rain outdoors
-    loop('rain', !!level.outdoor, level.outdoor ? 1 : 0);
+    const wind = runawayFeel(game.runaway).wind; // F7: wind roars as the runaway cart speeds up
+    loop('rain', !!level.outdoor || wind > 0, Math.max(level.outdoor ? 1 : 0, wind));
 
     // dread drone: rises with nearby threats
     let near = 0;

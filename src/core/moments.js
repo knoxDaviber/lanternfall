@@ -4,9 +4,10 @@ export const SLOW_GAP = 20;
 const LAST_SECS = 0.5;
 const BEATS = { // kind -> [stamp, slowSecs]
   quickDraw: ['QUICK DRAW', 0.6], chain: ['CHAIN', 0.5], lastSecond: ['JUST IN TIME', 0], trickShot: ['TRICK SHOT', 0],
-  bossFinish: ['THE LAST WICK', 1.2], perfectStop: ['PERFECT', 0],
+  bossFinish: ['THE LAST WICK', 1.2], perfectStop: ['PERFECT', 0], windupBreak: ['BROKEN', 0], perfect: ['PERFECT', 0], windupKill: ['CUT SHORT', 0],
 };
 
+export const BEAT_SOUND = { windupBreak: 'hit_cloth', windupKill: 'headshot' }; // others use 'm_' + kind
 export const makeMoments = () => ({ lastSlow: -Infinity, counts: {} });
 
 export function feedMoments(m, events, t) {
@@ -20,6 +21,8 @@ export function feedMoments(m, events, t) {
     else if (e.type === 'countFail') delete counts[e.id];
     else if (e.type === 'duelWon') kinds.push('quickDraw');
     else if (e.type === 'killed') kills++;
+    else if (e.type === 'm_perfect') kinds.push('perfect');
+    else if (e.type === 'windupBreak' || e.type === 'windupKill') kinds.push(e.type);
     else if (e.type === 'spitShot') kinds.push('trickShot');
     else if (e.type === 'bossDying') kinds.push('bossFinish');
     else if (e.type === 'stopGrade' && e.grade === 'S') kinds.push('perfectStop');

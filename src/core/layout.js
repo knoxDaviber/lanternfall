@@ -173,6 +173,12 @@ function stepTo(out, px, pz, hx, hz, step) {
  * Floor height under (x, z): the y of the nearest point of the track polyline
  * (projection parameter clamped to 0..1). No points -> 0, one point -> its y.
  */
+/** Height of the roof above the track at (x, z), or null where there is none (town, open ground). layout.ceiling = metres above the floor. */
+export function ceilingAt(layout, x, z) {
+  if (!layout || !(layout.ceiling > 0)) return null;
+  return floorAt(layout, x, z) + layout.ceiling;
+}
+
 export function floorAt(layout, x, z) {
   const floor = floorOf(layout);
   if (floor.length === 0) return 0;
@@ -196,6 +202,21 @@ export function floorAt(layout, x, z) {
     }
   }
   return y;
+}
+
+/** Pull (x, z) sideways to within `max` metres of the track polyline (a lurker on the roof must stay under the arch, not in the rock). */
+export function pullToTrack(layout, x, z, max) {
+  const floor = floorOf(layout);
+  let best = Infinity, bx = x, bz = z;
+  for (let i = 0; i + 1 < floor.length; i++) {
+    const a = floor[i], b = floor[i + 1], dx = b[0] - a[0], dz = b[2] - a[2], dd = dx * dx + dz * dz;
+    const t = dd > T_EPS ? clamp01(((x - a[0]) * dx + (z - a[2]) * dz) / dd) : 0;
+    const px = a[0] + dx * t, pz = a[2] + dz * t, d = Math.hypot(x - px, z - pz);
+    if (d < best) { best = d; bx = px; bz = pz; }
+  }
+  if (best <= max || best === Infinity) return [x, z];
+  const k = max / best;
+  return [bx + (x - bx) * k, bz + (z - bz) * k];
 }
 
 /** Ground-plane distance from (x, z) to the track polyline. */

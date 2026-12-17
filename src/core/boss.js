@@ -22,7 +22,9 @@ export const BOSS = {
 /** Durations not listed in the contract, kept here so they are tunable in one place. */
 const SUMMON_WINDUP = 1.0;
 const SPIT_WINDUP = 0.8;
-const RECOVER_TIME = 1.0;
+export const RECOVER_TIME = 2.2;
+/** A closed chest (wax shut) takes this share of a hit; open takes all of it. */
+export const CLOSED_DAMAGE = 0.25;
 const SPIT_MOUTH_OFFSET = [0, 3.5, 0];
 const UP = [0, 1, 0];
 const EPS = 1e-9;
@@ -222,7 +224,7 @@ export function updateBoss(b, dt, world) {
  * A damaging hit during a sweep windup interrupts it (once per windup).
  * @returns {{boss: object, events: object[]}}
  */
-export function hitHeart(b, heartId, lit) {
+export function hitHeart(b, heartId, lit, open = false) {
   const events = [];
   if (!b.alive || b.dying) return { boss: cloneBoss(b), events };
 
@@ -235,12 +237,15 @@ export function hitHeart(b, heartId, lit) {
     return { boss: cloneBoss(b), events };
   }
 
-  const hp = b.hearts[idx].hp - 1;
+  // The wax is open for RECOVER_TIME after each attack (or on a weak-chain hit).
+  const isOpen = open || b.state === 'recover';
+  const hp = b.hearts[idx].hp - (isOpen ? 1 : CLOSED_DAMAGE);
   const boss = cloneBoss(b);
   boss.hearts[idx].hp = hp;
 
   if (hp > 0) {
-    events.push({ type: 'heartHurt', id: heartId, hp });
+    events.push({ type: 'heartHurt', id: heartId, hp, open: isOpen });
+    if (!isOpen) events.push({ type: 'heartChip', id: heartId });
   } else {
     events.push({ type: 'heartBroken', id: heartId });
     const p = phaseFor(boss);

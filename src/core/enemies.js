@@ -5,6 +5,7 @@
 // Every function returns NEW objects; inputs are never mutated.
 
 import { add, sub, scale, norm, len, dist } from './vec.js';
+import { makeCrawl, updateCrawl } from './crawl.js';
 import { updateDuel, hitDuel } from './quickdraw.js';
 import { updateSprinter, hitSprinter } from './sprinter.js';
 import { updateSnuffer, hitSnuffer } from './snuffer.js';
@@ -58,7 +59,7 @@ export const ENEMY_TYPES = {
 };
 
 /** Assumption: an unknown type falls back to the hollow table. */
-function typeDef(type) {
+export function typeDef(type) {
   return ENEMY_TYPES[type] || ENEMY_TYPES.hollow;
 }
 
@@ -120,12 +121,30 @@ function creep(n, world, playerPos, dt) {
  * @param {{pos:[number,number,number], path?:[[number,number,number]...], delay?:number}} def
  * @returns {{id,type,hp,pos,state,t,def,alive,lit,windup,wp}}
  */
+const hashId = (id) => { let h = 7; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) | 0; return Math.abs(h); };
+
+/** A lurker with a `crawl` starts on the roof (core/crawl.js); the crawl keeps its height above the floor. */
+function crawlStep(e, dt, w) {
+  const r = updateCrawl(e.crawl, dt, { target: w.playerPos, ceilingY: w.crawlH });
+  let c = r.crawl;
+  if (w.roofPull && c.surface === 'ceiling') { const q = w.roofPull(c.pos[0], c.pos[2]); c = { ...c, pos: [q[0], c.pos[1], q[1]] }; }
+  const gy = w.floorAt ? w.floorAt(c.pos[0], c.pos[2]) : 0;
+  const n = { ...e, crawl: c, pos: [c.pos[0], gy + c.pos[1], c.pos[2]], t: e.t + dt };
+  const events = r.events.map((ev) => ({ ...ev, id: e.id, pos: [...n.pos] }));
+  if (c.state === 'leap') { // handed over: the usual lurker takes it from here
+    n.crawl = null; n.pos[1] = gy; n.t = 0;
+    if (c.stun > 0) n.state = 'recover'; // the flare left it stunned
+  }
+  return { enemy: n, events };
+}
+
 export function spawnEnemy(id, type, def) {
   const d = typeDef(type);
   let pos = (def && def.pos) ? [def.pos[0], def.pos[1], def.pos[2]] : [0, 0, 0];
   let path = def && def.path;
   if (def && def.entry) { path = [def.entry[1], pos]; pos = [...def.entry[0]]; } // in through a doorway first
   return {
+    ...(type === 'lurker' && def && def.crawl ? { crawl: makeCrawl({ pos, seed: hashId(id) }) } : {}),
     id,
     type,
     hp: d.hp,
@@ -159,6 +178,10 @@ export function spawnEnemy(id, type, def) {
 export function updateEnemy(e, dt, world) {
   if (!e || !e.alive) return { enemy: e, events: [] };
 
+  if (e.crawl) {
+    if (!(world && world.crawlH > 0)) e = { ...e, crawl: null }; // no roof here
+    else if (e.state === 'approach') return crawlStep(e, dt, world);
+  }
   if (e.type === 'sprinter') return updateSprinter(e, dt, world || {});
   if (e.type === 'snuffer') return updateSnuffer(e, dt, world || {});
   if (e.type === 'duelist') {
@@ -422,10 +445,13 @@ export function hitEnemy(e, zone, rng) {
 
   if (hp <= 0) {
     n.alive = false;
-    const drop = rand() < (def.drop || 0) ? (def.dropSize || 0) : 0;
+    // P7b: skill is oil: a head shot or a kill in the middle of its wind-up always drops; an ordinary kill rolls
+    const sure = !!headshot || e.state === 'windup';
+    const roll = rand() < (def.drop || 0);
+    const drop = (sure || roll) ? (def.dropSize || 0) : 0;
     return {
       enemy: n,
-      events: [{ type: 'killed', id: e.id, headshot: !!headshot, pos: [e.pos[0], e.pos[1], e.pos[2]], drop }],
+      events: [{ type: 'killed', id: e.id, headshot: !!headshot, pos: [e.pos[0], e.pos[1], e.pos[2]], drop, ...(sure && (def.drop || 0) > 0 ? { sure: true } : {}) }],
     };
   }
 

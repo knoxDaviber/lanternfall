@@ -57,6 +57,8 @@ export function createHud(root) {
   const scoreEl = make(scoreBox, 'div', 'lf-score-no', 'No. 0000000');
   const comboEl = make(scoreBox, 'div', 'lf-combo');
   comboEl.hidden = true;
+  const wickEl = make(scoreBox, 'div', 'lf-wicks');
+  wickEl.style.cssText = 'text-align:right;letter-spacing:3px;color:#ffd08a;text-shadow:0 0 6px #ffb040;font-size:14px;min-height:16px';
 
   // --- bottom left: oil column ------------------------------------------
   const oilBox = make(hud, 'div', 'lf-oil');
@@ -214,6 +216,7 @@ export function createHud(root) {
       scoreEl.textContent = 'No. ' + pad(score, 7);
     }
 
+    { const w = game.streak ? game.streak.wicks : 0; if (w !== cache.wicks) { cache.wicks = w; wickEl.textContent = w ? '\u2503'.repeat(Math.min(w, 12)) + ' \u00d7' + (1 + w / 10).toFixed(1) : ''; wickEl.title = 'Untouched stops in a row'; } }
     const combo = Math.max(1, Math.floor(game.score.combo || 1));
     if (combo !== cache.combo) {
       cache.combo = combo;

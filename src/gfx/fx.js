@@ -142,14 +142,13 @@ export function createFx(scene, camera) {
   const hitGeoDrop = new THREE.SphereGeometry(0.35, 8, 6);
   const hitGeoSpit = new THREE.SphereGeometry(0.4, 8, 6);
   const hitMat = new THREE.MeshBasicMaterial({ opacity: 0, transparent: true, depthWrite: false });
-  const spitMat = new THREE.MeshStandardMaterial({
-    color: 0x1a0505, roughness: 0.9, metalness: 0,
-    emissive: 0xff2a1a, emissiveIntensity: 0.15, // faint red rim
-  });
+  const spitMat = new THREE.MeshStandardMaterial({ color: 0x1c1a1a, roughness: 0.25, metalness: 0.2, emissive: 0x2a0600, emissiveIntensity: 0.4 }); // wet black
+  const crackGeo = new THREE.BoxGeometry(0.16, 0.012, 0.012);
+  const crackMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.9, 0.15), toneMapped: false });
 
   function buildProjectile(p) {
     const group = new THREE.Group();
-    let blob, hitGeo;
+    let blob, hitGeo, cover = null, glint = null;
     if (p.item === 'find') { // a wrapped ledger tied with cord: pale, square, nothing like an oil blob
       blob = new THREE.Group();
       const book = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.26, 0.07), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.68, 0.5), toneMapped: false }));
@@ -158,6 +157,19 @@ export function createFx(scene, camera) {
       blob.add(book, cord);
       blob.scale.setScalar(1.5); // readable at 10 m
       hitGeo = hitGeoDrop;
+      if (p.find && p.find.hide) { // P9: the secret sits behind a real thing: a window frame, a ledge lip, or two timbers
+        cover = new THREE.Group();
+        const wood = new THREE.MeshStandardMaterial({ color: 0x6b5238, roughness: 0.9 });
+        const bar = (w, h, x, y, z = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.06), wood); m.position.set(x, y, z); cover.add(m); };
+        if (p.find.hide === 'window') { bar(0.9, 0.12, 0, 0.42); bar(0.9, 0.14, 0, -0.4); bar(0.12, 0.9, -0.4, 0); bar(0.12, 0.9, 0.4, 0); bar(0.05, 0.8, 0, 0, 0.02); }
+        else if (p.find.hide === 'timber') { bar(0.16, 1.4, -0.19, 0); bar(0.16, 1.4, 0.19, 0); bar(0.7, 0.1, 0, -0.12, 0.05); }
+        else { bar(0.9, 0.08, 0, -0.17, -0.1); bar(0.9, 0.22, 0, -0.08, 0.1); }
+        const back = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.4, 0.04), new THREE.MeshStandardMaterial({ color: 0x3a2e22, roughness: 1 })); // a boarded patch of the wall behind it
+        back.position.z = -0.12; cover.add(back);
+        cover.position.z = 0.18;
+        glint = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 4), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.4, 2), toneMapped: false }));
+        glint.position.set(0.06, 0.1, 0.05);
+      }
     } else if (p.kind === 'drop') {
       const mat = new THREE.MeshBasicMaterial({ toneMapped: false });
       mat.color.setRGB(3, 1.6, 0.4); // overbright amber, blooms
@@ -170,17 +182,27 @@ export function createFx(scene, camera) {
         blob.add(tin, band);
       }
       hitGeo = hitGeoDrop;
-    } else {
-      blob = new THREE.Mesh(spitGeo, spitMat);
+    } else { // a wet black glob with ember cracks: plainly thrown at you, never a red disc
+      blob = new THREE.Group();
+      blob.add(new THREE.Mesh(spitGeo, spitMat));
+      for (let i = 0; i < 4; i++) {
+        const crack = new THREE.Mesh(crackGeo, crackMat);
+        crack.position.set(Math.cos(i * 1.7), Math.sin(i * 2.3), Math.cos(i * 3.1)).normalize().multiplyScalar(0.17);
+        crack.lookAt(crack.position.clone().multiplyScalar(2));
+        blob.add(crack);
+      }
+      blob.scale.setScalar(1.3);
       hitGeo = hitGeoSpit;
     }
     const hit = new THREE.Mesh(hitGeo, hitMat);
     hit.userData.hit = { kind: 'projectile', id: p.id };
     group.add(blob, hit);
+    if (cover) group.add(cover);
+    if (glint) group.add(glint);
     if (p.kind === 'drop') { const m = blob.isMesh ? blob : blob.children[0]; outlineHull(m.geometry, m, 1.25); }
     group.position.fromArray(p.pos);
     scene.add(group);
-    const entry = { group, blob, hit, light: null, kind: p.kind };
+    const entry = { group, blob, hit, light: null, kind: p.kind, cover, glint };
     if (p.kind === 'drop' && p.item !== 'find' && dropLights.length < MAX_DROP_LIGHTS) {
       const light = new THREE.PointLight(0xffae3b, 3, 4, 1);
       group.add(light);
@@ -214,7 +236,11 @@ export function createFx(scene, camera) {
       lastProjPos.set(p.id, e.group.position);
       e.blob.rotation.y += dt * 1.5;
       e.blob.rotation.x += dt * 0.7;
-      if (p.item === 'find') continue; // turns slowly in place; never pulses or flashes (its id is a string)
+      if (p.item === 'find') { // glint every 0.8 s; the cover faces the cart
+        if (e.glint) e.glint.visible = time % 0.8 < 0.12;
+        if (e.cover) e.cover.rotation.y = Math.atan2(camera.position.x - p.pos[0], camera.position.z - p.pos[2]);
+        continue;
+      } // turns slowly in place; never pulses or flashes (its id is a string)
       if (p.kind === 'drop') {
         const pulse = 1 + 0.15 * Math.sin(time * 6 + p.id);
         e.blob.scale.setScalar(pulse);
@@ -227,11 +253,11 @@ export function createFx(scene, camera) {
         }
       } else {
         // ichor trail
-        if (Math.random() < dt * 30) {
+        if (Math.random() < dt * 60) { // short smoke trail
           const q = e.group.position;
           spawn(dust, q.x, q.y, q.z,
-            (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.6,
-            0.10, 0.02, 0.02, 0.12, 0.5, 1.5, 2);
+            (Math.random() - 0.5) * 0.6, (Math.random() - 0.3) * 0.6, (Math.random() - 0.5) * 0.6,
+            0.16, 0.14, 0.14, 0.2, 0.7, 1.5, 2);
         }
       }
     }
@@ -263,6 +289,19 @@ export function createFx(scene, camera) {
     rainPos[i6 + 3] = x; rainPos[i6 + 4] = y + 0.45; rainPos[i6 + 5] = z; // short streak
     rainSpeed[i] = 14;
   }
+  const plankGeo = new THREE.BoxGeometry(0.7, 0.09, 0.16);
+  const plankMat = new THREE.MeshStandardMaterial({ color: 0x6b5238, roughness: 0.9, emissive: 0x401400, emissiveIntensity: 0.6 }); // charred, still glowing
+  const debris = [];
+  function updateDebris(dt) { // tumble, fall, shrink out over the last 0.4 s: nothing pops out of existence
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const d = debris[i]; d.t += dt; d.vy -= 9 * dt;
+      d.m.position.x += d.vx * dt; d.m.position.y = Math.max(d.floor, d.m.position.y + d.vy * dt); d.m.position.z += d.vz * dt;
+      d.m.rotation.x += dt * 5; d.m.rotation.z += dt * 3;
+      d.m.scale.setScalar(Math.max(0.01, Math.min(1, (d.life - d.t) / 0.4)));
+      if (d.t >= d.life) { scene.remove(d.m); debris.splice(i, 1); }
+    }
+  }
+
   function updateRain(dt) {
     if (!rain) return;
     for (let i = 0; i < RAIN_COUNT; i++) {
@@ -440,6 +479,13 @@ export function createFx(scene, camera) {
 
   function onEvent(ev, game) {
     switch (ev.type) {
+      case 'crawlStep': case 'crawlDrop': case 'crawlFlare': { // grit shakes loose where it runs on the roof
+        if (!ev.pos) break;
+        const [x, y, z] = ev.pos, n = ev.type === 'crawlStep' ? 5 : 14;
+        for (let i = 0; i < n; i++) spawn(dust, x + (Math.random() - 0.5) * 0.6, y - 0.2, z + (Math.random() - 0.5) * 0.6,
+          (Math.random() - 0.5) * 0.4, -0.5 - Math.random() * 0.8, (Math.random() - 0.5) * 0.4, 0.3, 0.26, 0.22, 0.5, 0.7, 1.4, 2);
+        break;
+      }
       case 'killed': {
         const p = ev.pos ? new THREE.Vector3().fromArray(ev.pos) : (enemyPos.get(ev.id) || new THREE.Vector3());
         // a headshot's ash comes off the neck, not the shins
@@ -465,6 +511,18 @@ export function createFx(scene, camera) {
             (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.3,
             1.0, 0.68, 0.23, 0.09, 0.5 + Math.random() * 0.4, 0, 0);
         }
+        break;
+      }
+      case 'barricadeDown': { // 12 pieces of the handcart fly apart, embers hang where it stood; the cart rolls through them
+        const [x, y, z] = ev.pos || [0, 0, 0];
+        for (let i = 0; i < 12; i++) {
+          const m = new THREE.Mesh(plankGeo, plankMat);
+          m.position.set(x + (Math.random() - 0.5) * 1.6, y + Math.random() * 0.8, z + (Math.random() - 0.5) * 0.6);
+          m.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+          scene.add(m);
+          debris.push({ m, vx: (Math.random() - 0.5) * 7, vy: 2 + Math.random() * 5, vz: (Math.random() - 0.5) * 5, floor: y - 0.8, t: 0, life: 1.6 + Math.random() * 0.6 });
+        }
+        for (let i = 0; i < 90; i++) spawn(glow, x + (Math.random() - 0.5) * 2, y + Math.random(), z + (Math.random() - 0.5), (Math.random() - 0.5) * 2, 1 + Math.random() * 2, (Math.random() - 0.5) * 2, 1.0, 0.4 + Math.random() * 0.3, 0.08, 0.08 + Math.random() * 0.12, 1.2 + Math.random() * 1.5, 0.3, 0.8);
         break;
       }
       case 'barrelBurst': { // a low sheet of burning oil, then smoke
@@ -539,6 +597,7 @@ export function createFx(scene, camera) {
     updateDust(dt);
     updateMotes();
     if (rain) updateRain(dt);
+    updateDebris(dt);
   }
 
   seedMotes();

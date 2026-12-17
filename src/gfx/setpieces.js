@@ -90,6 +90,11 @@ export function createSetPieces(scene) {
       if (e.kind === 'falling') { if (e.state === 'live') { m.body.rotation.x += dt * 4; m.body.rotation.z += dt * 2.5; } }
       else if (e.kind === 'rope' || e.kind === 'lamp') m.body.rotation.z = 0.05 * Math.sin(clock * 1.7);
       if (e.kind === 'barricade') m.body.scale.y = 0.35 + 0.65 * Math.max(0, e.hp) / 8; // a plank off per shot
+      if (e.kind === 'barrel') { // after 12 s the barrel the barricade leans on starts to pulse
+        const lit = (game.pieces || []).some((b) => b.kind === 'barricade' && b.fuel === e.id && b.state === 'live' && b.t >= 12);
+        const k = lit ? 1 + 0.09 * Math.sin(clock * 7) : 1;
+        m.body.scale.setScalar(k); m.hoops?.scale.setScalar(k);
+      }
       m.hoops?.position.copy(m.body.position);
       if (m.chain) {
         m.chain.position.set(e.from[0], e.from[1] + 0.4, e.from[2]);

@@ -3,10 +3,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { applyGrime } from './grime.js';
+import { frontPlan } from '../core/facades.js';
 
 const loader = new GLTFLoader();
 export const ready = new Map(); // name -> loaded scene, for sync clones
 const cache = new Map(); // name -> Promise<THREE.Object3D|null>
+export function loadModel(name) { return load(name); }
 function load(name) {
   if (!cache.has(name)) {
     cache.set(name, loader.loadAsync(`assets/models/${name}.glb`).then((g) => { ready.set(name, g.scene); return g.scene; }).catch(() => null));
@@ -84,6 +86,33 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
     return null;
   }).filter(Boolean);
 
+  // F6 (4)/(5): barred doors on half the fronts, a lit upstairs window on one in six; the house nearest a rescue is always lit
+  const fronts = [];
+  const rescue = level.stops.flatMap((st) => st.countdowns || []).find((c) => c.kind === 'rescue');
+  let rescueHouse = -1;
+  if (rescue) { let bd = 30; houseSlots.forEach((h, i) => { const dd = Math.hypot(h.pos[0] - rescue.pos[0], h.pos[2] - rescue.pos[2]); if (dd < bd) { bd = dd; rescueHouse = i; } }); }
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 1 });
+  const boardMat = new THREE.MeshStandardMaterial({ color: 0x6a5a48, roughness: 1 });
+  const litMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.3, 0.5), toneMapped: false });
+  houseSlots.forEach((h, i) => {
+    const plan = frontPlan(i);
+    const g = new THREE.Group();
+    g.position.set(h.pos[0] - h.face[0] * 1.2, h.pos[1], h.pos[2] - h.face[1] * 1.2);
+    g.rotation.y = Math.atan2(h.face[0], h.face[1]);
+    let any = false;
+    if (plan.door) {
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.1, 0.06), doorMat); door.position.set(-0.9, 1.05, 2.26);
+      const b1 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.14, 0.05), boardMat); b1.position.set(-0.9, 1.4, 2.32); b1.rotation.z = 0.12;
+      const b2 = b1.clone(); b2.position.y = 0.8; b2.rotation.z = -0.1;
+      g.add(door, b1, b2); any = true;
+    }
+    let win = null;
+    if (plan.lit || i === rescueHouse) {
+      win = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.2), litMat.clone()); win.position.set(0.9, 3.6, 2.3); g.add(win); any = true;
+    }
+    if (any) { group.add(g); fronts.push({ win, rescue: i === rescueHouse }); }
+  });
+  let rescueFailed = false;
   for (const h of houseSlots) pending.push({ house: true, name: h.narrow ? 'house_tall' : HOUSES[Math.floor(rnd() * HOUSES.length)], h });
 
   for (const st of level.stops) for (const d0 of st.dress || []) {
@@ -97,6 +126,7 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
     pending.push({ dress: d, name: d.model });
   }
 
+  const pews = [];
   let disposed = false;
   const ready = Promise.all([...new Set(pending.map((s) => s.name))].map((n) => load(n).then((m) => [n, m]))).then((pairs) => {
     if (disposed) return;
@@ -111,7 +141,16 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
         o.position.set(s.dress.pos[0], s.dress.pos[1], s.dress.pos[2]);
         o.rotation.y = s.dress.yaw;
         o.scale.setScalar(1.5); // judged too small at 1x (art-judge 5/10)
-        o.traverse((m) => { if (m.isMesh) { m.receiveShadow = true; occluders.push(m); } });
+        o.traverse((m) => {
+          if (!m.isMesh) return;
+          m.receiveShadow = true; occluders.push(m);
+          // near-black paint vanishes in the dark (see CLAUDE.md gotchas): lift it to a mid-tone iron once per material
+          const mat = m.material;
+          if (mat && mat.color && !mat.userData.lifted && mat.color.r + mat.color.g + mat.color.b < 0.3) {
+            mat.userData.lifted = true;
+            mat.color.setRGB(0.42, 0.3, 0.22);
+          }
+        });
         group.add(o);
         continue;
       }
@@ -123,6 +162,7 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
         continue;
       }
       o.position.copy(s.p).addScaledVector(s.right, s.side * s.lat);
+      if (s.name === 'pew') pews.push({ pos: [o.position.x, o.position.y, o.position.z], dir: [s.dir.x, s.dir.z] }); // the congregation sits in these
       // Face the rail (models are authored with their front toward -Y in Blender = +Z here), with a little jitter.
       const toRail = Math.atan2(-s.side * s.right.x, -s.side * s.right.z);
       o.rotation.y = s.face ? toRail + (s.jitter - 0.5) * 0.5 : s.jitter * Math.PI * 2;
@@ -164,7 +204,56 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
     group.add(g);
     scare = { g, fig, u: st.u, t: -1, done: false };
   }
+  // The walk (stop.posts): dark lamp posts along the rail, one per chapter. Where that chapter's Lamplighter was saved
+  // (game.lamps) he stands at it, and as the cart comes within 8 m the lamp comes up over 1.2 s. Emissive and a glow
+  // plane only, no light (changing the light count recompiles every material).
+  const posts = [];
+  let glowTex = null; // a soft round glow (a plain sprite is a hard square)
+  const glowMap = () => {
+    if (glowTex) return glowTex;
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d'), gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+    return (glowTex = new THREE.CanvasTexture(c));
+  };
+  for (const st of level.stops) for (const q of st.posts || []) {
+    const g = new THREE.Group();
+    g.position.set(q.pos[0], q.pos[1], q.pos[2]);
+    g.rotation.y = q.yaw;
+    const iron = new THREE.MeshStandardMaterial({ color: 0x4a4a52, roughness: 0.8, metalness: 0.3 });
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.3, 6), iron); pole.position.y = 1.15;
+    const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.015, 0.012, 0.01), toneMapped: false });
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.3), lampMat); lamp.position.y = 2.45;
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap(), color: new THREE.Color(1.6, 0.9, 0.35), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    glow.scale.set(2.2, 2.2, 1); glow.position.set(0, 2.45, 0.2);
+    const man = new THREE.Group(); // a dark figure with a pole: head turns to follow the cart
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 1.5, 8), new THREE.MeshStandardMaterial({ color: 0x3a3430, roughness: 1 })); body.position.y = 0.75;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), new THREE.MeshStandardMaterial({ color: 0x8a6a52, roughness: 1 })); head.position.y = 1.65;
+    man.add(body, head); man.position.set(-0.7, 0, 0.1); man.visible = false;
+    g.add(pole, lamp, glow, man);
+    group.add(g);
+    posts.push({ g, lampMat, glow, man, head, chapter: q.chapter, u: st.u, back: q.back, t: 0 });
+  }
+  const LIT = new THREE.Color(3, 1.7, 0.6);
+  function updatePosts(dt, game) {
+    for (const p of posts) {
+      const saved = (game.lamps || []).includes(p.chapter);
+      p.man.visible = saved;
+      if (!saved) continue;
+      const ahead = (p.u - game.rider.u) * game.rail.length - p.back; // metres from the cart to the post (negative: passed)
+      if (ahead < 8 && p.t < 1) p.t = Math.min(1, p.t + dt / 1.2);
+      p.lampMat.color.setRGB(0.015, 0.012, 0.01).lerp(LIT, p.t);
+      p.glow.material.opacity = 0.55 * p.t;
+      p.head.rotation.y = Math.max(-1, Math.min(1, ahead / 8)) * 0.6; // watches the cart go by
+    }
+  }
   function update(dt, game) {
+    if (rescue && game && !rescueFailed && (game.counts || []).some((c) => c.id === rescue.id && c.state === 'failed')) {
+      rescueFailed = true; // the window goes dark: nobody came out
+      for (const f of fronts) if (f.rescue && f.win) f.win.visible = false;
+    }
+    if (posts.length && game) updatePosts(dt, game);
     if (!scare || scare.done || !game) return;
     if (scare.t < 0 && (scare.u - game.rider.u) * game.rail.length < 24) scare.t = 0;
     if (scare.t < 0) return;
@@ -177,6 +266,7 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
 
   return {
     ready,
+    pews,
     update,
     dispose() {
       disposed = true;

@@ -23,9 +23,9 @@
 
 import { add, dist, len, norm, scale, sub } from './vec.js';
 import { makeRail } from './rail.js';
-import { placeSecret } from './secrets.js';
+import { placeSecret, windowMetres } from './secrets.js';
 import { ENEMY_TYPES } from './enemies.js';
-import { floorAt, fixSpawn, isFree, segmentBlocked } from './layout.js';
+import { floorAt, fixSpawn, isFree, segmentBlocked, pullToTrack } from './layout.js';
 import { planEntry } from './entry.js';
 import { framing } from './framing.js';
 
@@ -37,6 +37,8 @@ const START_HEADING = 0; // radians; 0 == direction [0,0,-1]
 const UP = [0, 1, 0];
 // metres of open ground either side of the rail: tunnel wall (mine), house fronts (town)
 export const HALF_WIDTH = { mine: 2.9, town: 4.4 };
+// metres from the rail to the roof: the tunnel ring in gfx/world.js (centre 2.0, half height 2.5)
+export const CEILING = { mine: 4.5, chapel: 7 }; // chapel: the capitals of the pillars and the ribs (gfx/world.js)
 const BLOCKER_HALF = 0.6; // a crate stack 1.2 m square
 const BLOCKER_H = 1.1;    // low enough to see a head over it
 
@@ -188,6 +190,14 @@ function alongTrack(points, index, a) {
   return { pos: add(points[i], scale(dir, left)), dir };
 }
 
+/** The point `back` metres before track point `index`, and the rail direction there (for the walk's lamp posts). */
+function behindTrack(points, index, back) {
+  let i = index, left = back;
+  while (i > 1 && dist(points[i - 1], points[i]) < left) { left -= dist(points[i - 1], points[i]); i--; }
+  const prev = points[Math.max(0, i - 1)], dir = norm(sub(points[i], prev));
+  return { pos: sub(points[i], scale(dir, left)), dir };
+}
+
 /** A spawn `door: -1|1` steps out of a side doorway or tunnel mouth, `at[2]` metres up the track. */
 function doorSpawn(s, track, layout) {
   const { pos, dir } = alongTrack(track.points, track.index, num(s.at && s.at[2]));
@@ -235,7 +245,7 @@ function compileSpawns(spawns, origin, ahead, layout, view, track) {
       groundY: origin[1], // claude: lets enemies settle onto the floor
       delay: num(s && s.delay),
     };
-    for (const k of ['safe', 'tell', 'escort', 'prey']) if (s?.[k] !== undefined) out[k] = s[k];
+    for (const k of ['safe', 'tell', 'escort', 'prey', 'crawl']) if (s?.[k] !== undefined) out[k] = s[k];
     const lost = s && (s.path || s.door) ? 0 : lostTime(out.type, origin, localToWorld(origin, ahead, (s && s.at) || [0, 0, 0]), out.pos);
     if (Array.isArray(s.path)) {
       out.path = s.path.map((p) => localToWorld(origin, ahead, squeeze(p, layout.halfWidth))); // cross inside the lane
@@ -278,7 +288,7 @@ function compileBraziers(braziers, origin, ahead, half) {
 /** Metres along the rail for low timbers: midway through every long enough ride. */
 function beamSpots(stops, total) {
   const marks = [0, ...stops.map((s) => s.u * total), total];
-  return marks.slice(1).map((b, i) => [marks[i], b]).filter(([a, b]) => b - a > 16).map(([a, b]) => (a + b) / 2)
+  return marks.slice(1).map((b, i) => [marks[i], b, stops[i]]).filter(([a, b, st]) => b - a > 16 && !st?.posts).map(([a, b]) => (a + b) / 2) // no timber on the walk
     .filter((_, i) => i % 2 === 0); // every other long ride, so it stays a surprise
 }
 
@@ -310,7 +320,7 @@ export function compileChapter(def) {
   // the ground carries on past the last rail point, so a stop at the very end still has room ahead
   const tail = points.at(-1);
   const beyond = add(tail, scale(frameAt(points, points.length - 1).ahead, 60));
-  const layout = { floor: [...points, beyond], blockers: [], doors: [], halfWidth: HALF_WIDTH[def.set] || 0 };
+  const layout = { floor: [...points, beyond], blockers: [], doors: [], halfWidth: HALF_WIDTH[def.set] || 0, ceiling: CEILING[def.set] || 0 };
   const stops = [];
   let lastU = -1;
   for (const sp of stopPoints) {
@@ -343,14 +353,14 @@ export function compileChapter(def) {
     if (sdef.hold) stop.hold = true; // P5: spawns keep their authored times
     const braziers = compileBraziers(sdef.braziers, frame.origin, frame.ahead, layout.halfWidth);
     if (braziers) stop.braziers = braziers;
-    const finds = (def.finds || []).filter((x) => x.stop === stops.length).map((x) => {
+    const finds = [...(def.finds || []), ...(def.pickups || []).map((x) => ({ ...x, pickup: true }))].filter((x) => x.stop === stops.length).map((x) => {
       // ahead of where the stop looks: round the bend with the track, or straight back for a look behind
       let at;
       if (view.ahead[0] * frame.ahead[0] + view.ahead[2] * frame.ahead[2] > 0) {
         const { pos, dir } = alongTrack(points, sp.index, x.pos[2]);
         at = add(pos, scale(norm(cross(dir, UP)), x.pos[0]));
       } else at = localToWorld(frame.origin, view.ahead, [x.pos[0], 0, x.pos[2]]);
-      return { id: `find-${def.id}-${x.stop}`, pos: [at[0], floorAt(layout, at[0], at[2]) + x.pos[1], at[2]], kind: x.kind, text: x.text };
+      return { id: `${x.pickup ? 'pickup' : 'find'}-${def.id}-${x.stop}`, pos: [at[0], floorAt(layout, at[0], at[2]) + x.pos[1], at[2]], kind: x.kind, text: x.text };
     });
     if (finds.length) stop.finds = finds;
     // set pieces: at = [right of the rail, height off the floor, metres up the track]
@@ -369,6 +379,10 @@ export function compileChapter(def) {
       return { model: d.model, pos: [c[0], floorAt(layout, c[0], c[2]) + d.at[1], c[2]], yaw: Math.atan2(-view.ahead[0], -view.ahead[2]) + (d.yaw || 0) * Math.PI / 180, ...(d.onHouse ? { onHouse: true } : {}) };
     });
     if (dress.length) stop.dress = dress;
+    if (sdef.waterRise) { // the water climbs over the cart and stops; `face` is where the face lies under the surface (at = [right, ahead])
+      const f = sdef.waterRise.face || [1.6, 2.4], c = localToWorld(frame.origin, view.ahead, [f[0], 0, f[1]]);
+      stop.waterRise = { ...sdef.waterRise, face: [c[0], c[2]] };
+    }
     if (sdef.scare) { // a lit window with a figure that crosses it on the ride in (gfx/props.js); at = [right, up, ahead] of where the stop looks
       const c = localToWorld(frame.origin, view.ahead, [sdef.scare.at[0], 0, sdef.scare.at[2]]);
       stop.scare = { pos: [c[0], floorAt(layout, c[0], c[2]) + sdef.scare.at[1], c[2]], yaw: Math.atan2(-view.ahead[0], -view.ahead[2]) };
@@ -383,9 +397,15 @@ export function compileChapter(def) {
     });
     if (counts.length) stop.countdowns = counts;
     if (sdef.keepLamp) stop.keepLamp = sdef.keepLamp; // E4
+    if (!sdef.boss && !(sdef.spawns || []).length) stop.calm = sdef.calm ?? Math.min(6, num(sdef.clock, 6)); // an empty stop is a calm one: it holds this long (P7: 6 s at most) instead of clearing at once
+    if (sdef.posts) stop.posts = sdef.posts.map((q) => { // the walk: a lamp post 3 m off the rail, `back` metres before the stop
+      const { pos, dir } = behindTrack(points, sp.index, q.back), c = add(pos, scale(norm(cross(dir, UP)), 3 * q.side));
+      return { chapter: q.chapter, back: q.back, pos: [c[0], floorAt(layout, c[0], c[2]), c[2]], yaw: Math.atan2(-q.side * dir[2], q.side * dir[0]) };
+    });
     if (sdef.chase) stop.chase = { ...sdef.chase };
     if (sdef.blackout) stop.blackout = { ...sdef.blackout };
     if (sdef.runaway) stop.runaway = { ...sdef.runaway };
+    if (sdef.pursuer) stop.pursuer = { ...sdef.pursuer };
     if (sdef.boss) stop.boss = { pos: localToWorld(frame.origin, frame.ahead, sdef.boss.at || [0, 0, 14]) };
     stops.push(stop);
   }
@@ -393,8 +413,11 @@ export function compileChapter(def) {
   // P9: secrets live on the ride that leads to stop `ride`; `at` is 0..1 of that ride, `side` -1 left / 1 right
   const secrets = (def.secrets || []).map((x, n) => {
     const a = x.ride > 0 ? stops[x.ride - 1].u : 0, b = stops[x.ride].u;
-    const p = placeSecret(rail, { u: a + (b - a) * x.at, side: x.side, secs: x.secs, height: x.height ?? 0.5 });
-    return { id: `secret-${def.id}-${n}`, pos: p.pos, u0: p.u0, u1: Math.min(p.u1, b), kind: x.kind, text: x.text };
+    // the secret sits ON the wall (mine: the arch at its widest, town: the house front), so it hangs in a niche, never in the open or inside the rock
+    const wall = layout.halfWidth ? (def.set === 'mine' ? 3.45 : layout.halfWidth) : 0;
+    const p = placeSecret(rail, { u: a + (b - a) * x.at, side: x.side, secs: x.secs ?? (wall ? (wall * windowMetres(1)) / (rail.speed || 4.5) : undefined), height: x.height ?? (wall ? 1.7 : 0.5) });
+    if (wall) { const q = pullToTrack(layout, p.pos[0], p.pos[2], wall - 0.25); p.pos[0] = q[0]; p.pos[2] = q[1]; } // never deeper than the wall face
+    return { id: `secret-${def.id}-${n}`, pos: p.pos, u0: p.u0, u1: Math.min(p.u1, b), ride: x.ride, kind: x.kind, text: x.text, hide: x.hide || 'ledge', side: p.side };
   });
 
   return {
@@ -402,6 +425,7 @@ export function compileChapter(def) {
     name: def.name,
     ...(secrets.length ? { secrets } : {}),
     outdoor: Boolean(def.outdoor),
+    flooded: Boolean(def.flooded), // mine set under black water: no amber lamps, a water plane, mist
     dmgScale: def.dmgScale ?? 1,
     checkpoints: def.checkpoints || [0], // P2: stop indices where a retry wakes
     drops: def.drops ?? [1, 1.2, 1.8], // F2: drop chance/size factor by oil band (>60, 35-60, <35)

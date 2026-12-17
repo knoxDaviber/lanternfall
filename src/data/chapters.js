@@ -5,7 +5,7 @@ import ch2 from './ch2.js';
 import ch3 from './ch3.js';
 import galleries from './ch_galleries.js';
 import ch4 from './ch4.js';
-import { FINDS } from './finds.js';
+import { FINDS, PICKUPS } from './finds.js';
 
 // Foremen (the lamp-carrying Hollow) join several finales (not the mine mouth: it was too much there).
 // stop = index among the chapter's stops; at = [right, up, ahead] in that stop's frame.
@@ -16,16 +16,9 @@ function addSpawn(ch, stop, spawn) {
 }
 addSpawn(ch1, -1, { type: 'foreman', at: [1.5, 0, 22], delay: 14 });
 addSpawn(pithead, -1, { type: 'foreman', at: [-2, 0, 22], delay: 4 });
-addSpawn(galleries, -1, { type: 'foreman', at: [0, 0, 20], delay: 12 });
-addSpawn(galleries, -1, { type: 'foreman', at: [-1.5, 0, 24], delay: 28 });
 
 // Shades (smoke wraiths that only move in the dark and can only be hurt in light) in the deep chapters.
 // First taught in the chapel: one, on a quiet stop, with a hanging lamp to hand. The mine above has none.
-addSpawn(galleries, 2, { type: 'shade', at: [0, 0, 22], delay: 2 });
-addSpawn(galleries, 6, { type: 'shade', at: [1, 0, 22], delay: 1, count: 2, stagger: 3, spread: [-2, 0, 1] });
-addSpawn(galleries, 10, { type: 'shade', at: [0, 0, 24], delay: 2, count: 3, stagger: 2, spread: [1.5, 0, 1] });
-addSpawn(ch4, 2, { type: 'shade', at: [-6, 0, 24], delay: 2, count: 3, stagger: 2, spread: [6, 0, 0] });
-addSpawn(ch4, 6, { type: 'shade', at: [0, 0, 26], delay: 3, count: 4, stagger: 2, spread: [3, 0, 1] });
 
 // F2: the mouth and the chapel get lean oil ([0.4, 1, 1.8]) and 1.3 times the hollows, lurkers and shades (not at scare or calm stops).
 function leanOil(ch) {
@@ -50,18 +43,15 @@ const BEHIND = (n, extra = []) => ({
   ],
 });
 insertStop(ch1, 9, 16, { ...BEHIND(2, [{ type: 'lurker', at: [3, 0, -10], delay: 6 }]), frame: 'back', intent: '2 Hollows and 1 Lurker have followed you' });
-insertStop(galleries, 8, 18, BEHIND(7, [{ type: 'wailer', at: [0, -0.5, -22], delay: 3 }]));
-insertStop(ch4, 7, 22, BEHIND(8, [{ type: 'foreman', at: [0, 0, -26], delay: 8 }]));
 
 // Clock tuning from human-paced bot runs (tools/bot.js HUMAN=1): these stops timed out too often.
 function bumpClocks(ch, secs) {
   for (const seg of ch.track) if (seg.stop && !seg.stop.boss) seg.stop.clock += secs;
 }
 bumpClocks(pithead, 6);
-bumpClocks(ch4, 18);
 
 // Shootable set pieces (core/events.js). at = [right of the rail, height off the floor, metres up the track].
-// The first rock is `safe`: it shows the trick and cannot hurt. Under a mine roof everything hangs lower.
+// Under a mine roof everything hangs lower.
 function addEvents(ch, stop, ...events) {
   const st = ch.track.filter((s) => s.stop)[stop].stop;
   st.events = [...(st.events || []), ...events];
@@ -95,28 +85,19 @@ addDress(ch1, 9, dress('table_laid', [-2.2, 0, 5], 10));
 addDress(ch1, 11, dress('washing_line', [0, 0, 7], 0));
 addDress(ch1, 12, dress('lamp_post_dead', [-2, 0, 6], 0));
 addDress(ch2, 0, dress('lamp_board', [-2.5, 0, 6], 90), dress('cage_empty', [2.5, 0, 7], -90));
-addDress(ch2, 3, dress('brick_burst', [-1.7, 0, 11], 0));
+addDress(ch2, 3, dress('brick_burst', [-4.2, 0, 11], 0));
 addDress(ch2, 12, dress('lamp_lattice', [-2.5, 0, 9], 90));
+addDress(ch4, 7, dress('oil_cans', [-2.2, 0, 6], 90), dress('keeper_coat', [-2.2, 0, 8.2], 20), dress('cut_wick', [-2.1, 0, 9.8], 0)); // the Keeper's things (the walk's end)
 addDress(ch3, 9, dress('chandelier', [0, 2.2, 7], 0)); // F7: hangs over the blackout stop
 addGrab(pithead, 5, -1, 6);
 addGrab(pithead, 11, 1, 8);
-addGrab(galleries, 2, 1, 5);
-addGrab(galleries, 8, -1, 5);
-addGrab(ch4, 2, -1, 6);
-addGrab(ch4, 7, 1, 8);
 addEvents(ch1, 8, barrel([1.6, 0.52, 9]), { kind: 'barricade', at: [0, 0.8, 6.5], delay: 0, tell: 0, fuel: 0 }); // P4b: the cart cannot leave until it is shot apart or burnt
 addEvents(pithead, 4, barrel([-1.6, 0.52, 9]));
-addEvents(galleries, 7, barrel([-1.3, 0.52, 8]));
-addEvents(ch4, 5, barrel([1.6, 0.52, 9]));
-addEvents(ch1, 1, rock([1.2, 5.5, 10], 3, { safe: true, window: 4 }));
+addEvents(ch1, 1, rock([1.2, 5.5, 10], 3, { window: 4 }));
 addEvents(ch1, 6, load([0, 3.8, 10]));
 addEvents(ch1, 11, rock([-1.5, 5.5, 11]));
 addEvents(pithead, 2, load([0, 3.8, 10]));
 addEvents(pithead, 6, rock([1.5, 5.5, 10]), rock([-1.5, 5.5, 10], 9));
-addEvents(galleries, 4, rock([0.8, 2.8, 10]), rock([-0.8, 2.8, 10], 6), rock([0, 2.8, 11], 8));
-addEvents(galleries, 9, load([0, 2.7, 9]));
-addEvents(ch4, 3, rock([1.5, 5.5, 10]), rock([-1.5, 5.5, 11], 7));
-addEvents(ch4, 8, load([0, 3.8, 10]));
 
 // Quickdraw (core/quickdraw.js): one stands alone and waits for the bell; the rest of the wave holds back.
 function addDuel(ch, stop, extra = {}) {
@@ -133,25 +114,15 @@ function addEscort(ch, stop, extra = {}) {
   st.spawns.push({ type: 'hollow', prey: true, at: [-1.5, 0, 20], delay: 1.5, count: 2, stagger: 1.5, spread: [3, 0, 1] });
   st.clock += 6;
 }
-addDuel(pithead, 1, { safe: true, tell: 3 });
-addDuel(galleries, 6);
-addDuel(ch4, 1);
-addEscort(galleries, 3);
-addEscort(ch4, 4);
+addDuel(pithead, 1, { tell: 3 });
 
-// Chases (core/chase.js): Hollows run beside the cart on the long way to a stop. New in the galleries;
 // the first cannot hurt.
 function addChase(ch, stop, chase) {
   ch.track.filter((s) => s.stop)[stop].stop.chase = chase;
 }
-addChase(galleries, 6, { count: 2, gap: 2, safe: true });
-addChase(galleries, 10, { count: 4 });
-addChase(ch4, 6, { count: 4 });
 
 // Hanging lamps (core/events.js): shoot the chain, and the fallen lamp lights the ground for the Shades.
 const lamp = (at) => ({ kind: 'lamp', at, delay: 0, tell: 0, radius: 5 });
-addEvents(galleries, 2, lamp([1, 3.0, 11]));
-addEvents(ch4, 2, lamp([0, 4, 12]));
 
 // The pithead (old index 1) left the play order; its file stays for after 1.0.
 // P2: where a retry wakes (stop indices, after all inserted stops)
@@ -170,7 +141,37 @@ export function migrateSave(sv) {
   return save;
 }
 // Finds (lore scraps and small rewards), by chapter id; stop = index after the set pieces are in.
-for (const ch of CHAPTERS) ch.finds = FINDS[ch.id];
+for (const ch of CHAPTERS) { ch.finds = FINDS[ch.id]; ch.pickups = PICKUPS[ch.id]; }
 // P9: secrets on the rides (ride n leads to stop n; at = 0..1 along it). First one: gate, easiest, to the right.
-const SECRETS = { gate: [{ ride: 4, at: 0.5, side: 1, kind: 'oil', text: 'A lamp-key hangs in a window, left by the last lamplighter.' }] };
+const SECRETS = {
+  gate: [
+    { ride: 4, at: 0.5, side: 1, kind: 'oil', hide: 'window', text: 'A lamp-key hangs in a window, left by the last lamplighter.' },
+    { ride: 6, at: 0.4, side: -1, kind: 'lore', hide: 'ledge', text: 'Names are to be written at the gate after dark.' },
+    { ride: 10, at: 0.6, side: 1, kind: 'score', hide: 'timber', text: 'The toll book says everyone went through before noon.' },
+    { ride: 12, at: 0.5, side: -1, kind: 'lore', hide: 'window', text: 'No cart leaves this lane while the Lamp is out.' },
+  ],
+  chapel: [
+    { ride: 3, at: 0.5, side: -1, kind: 'lore', hide: 'ledge', text: 'Doors barred from within. The porch lamp was cold.' },
+    { ride: 5, at: 0.5, side: 1, kind: 'score', hide: 'timber', text: 'The register counts ninety and the pews hold a hundred.' },
+    { ride: 8, at: 0.5, side: -1, kind: 'oil', hide: 'ledge', text: 'Evan said keep the candle and he did not keep it.' },
+    { ride: 11, at: 0.5, side: 1, kind: 'lore', hide: 'window', text: 'Pray for all who went down and none who came up.' },
+  ],
+  galleries: [
+    { ride: 3, at: 0.5, side: 1, kind: 'oil', hide: 'timber', text: 'No. 3 level is drowned past the second rail.' },
+    { ride: 6, at: 0.5, side: -1, kind: 'lore', hide: 'ledge', text: 'The old workings burn below and the air will not hold you.' },
+    { ride: 10, at: 0.5, side: 1, kind: 'lore', hide: 'timber', text: 'The Lamp was hung where the coal runs out.' },
+    { ride: 11, at: 0.5, side: -1, kind: 'score', hide: 'ledge', text: 'Someone counted the carts and the count is wrong.' },
+  ],
+  lamp: [
+    { ride: 2, at: 0.5, side: -1, kind: 'lore', hide: 'ledge', text: 'The Lamp is out and the glass is unbroken.' },
+    { ride: 3, at: 0.5, side: 1, kind: 'lore', hide: 'timber', text: 'Whoever doused it meant for the town to stay dark.' },
+    { ride: 5, at: 0.5, side: -1, kind: 'score', hide: 'ledge', text: 'Carry what light you have and do not look back.' },
+  ],
+  mouth: [
+    { ride: 2, at: 0.5, side: -1, kind: 'lore', hide: 'timber', text: 'Six lamps came up and six men did not.' },
+    { ride: 5, at: 0.5, side: 1, kind: 'oil', hide: 'ledge', text: 'The no. 2 seam is sealed and the seal is fresh.' },
+    { ride: 9, at: 0.5, side: -1, kind: 'lore', hide: 'timber', text: 'One rope for the cage and the rope is cut clean.' },
+    { ride: 12, at: 0.45, side: 1, kind: 'score', hide: 'ledge', text: 'The shift bell was cast for one hundred men and rung for six.' },
+  ],
+};
 for (const ch of CHAPTERS) ch.secrets = SECRETS[ch.id];

@@ -29,8 +29,9 @@ export function updateSprinter(e, dt, world) {
   } else if (n.state === 'leap') {
     const u = Math.min(1, t / SPRINTER.leapTime), f = n.from || n.pos;
     n.pos = [f[0] + (pp[0] - f[0]) * u, f[1] + Math.sin(u * Math.PI) * 0.6, f[2] + (pp[2] - f[2]) * u];
-    if (t >= SPRINTER.leapTime) { events.push({ type: 'claw', id: n.id, dmg: SPRINTER.dmg, pos: cp(n.pos) }); to('recover'); }
+    if (t >= SPRINTER.leapTime) { events.push({ type: 'claw', id: n.id, dmg: SPRINTER.dmg, pos: cp(n.pos) }); to('recover'); n.rfrom = cp(n.pos); }
   } else if (n.state === 'recover') {
+    if (n.rfrom && n.from) { const k = Math.min(1, t / 0.4); n.pos = [n.rfrom[0] + (n.from[0] - n.rfrom[0]) * k, n.rfrom[1] + (n.from[1] - n.rfrom[1]) * k, n.rfrom[2] + (n.from[2] - n.rfrom[2]) * k]; } // springs back off the player, never stands on them
     if (t >= SPRINTER.recover) { if (world.inFront && !world.inFront(n.pos)) { to('run'); return { enemy: n, events }; } to('leap'); n.from = cp(n.pos); events.push({ type: 'leap', id: n.id, pos: cp(n.pos) }); }
   } else if (n.state === 'stagger') {
     if (t >= SPRINTER.stagger) to('run');

@@ -4,6 +4,7 @@
 //  - level.stops[i].braziers is [{ id, center:[x,y,z], radius }].
 //  - core/light.js exports lightningActive(game) -> boolean (art-review item 3).
 import * as THREE from 'three';
+import { doorShell, closeGaps } from '../core/facades.js';
 import { outlineHull } from './rim.js';
 import { applyGrime } from './grime.js';
 import { mergeGeometries as mergeRaw } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -14,6 +15,7 @@ const mergeGeometries = (gs) => mergeRaw(gs.map((g) => {
   return n;
 }));
 import { lightningActive } from '../core/light.js';
+import { waterRiseHeight, faceEyes } from '../core/waterrise.js';
 
 const C = {
   stone: 0x2a2f36, timber: 0x3b2a1e, iron: 0x5a3a26, flame: 0xffb347,
@@ -41,6 +43,18 @@ function seedOf(s) {
 const px = (p) => (Array.isArray(p) ? p[0] : p.x);
 const py = (p) => (Array.isArray(p) ? p[1] : p.y);
 const pz = (p) => (Array.isArray(p) ? p[2] : p.z);
+
+// the Great Lamp as a flat black shape: foot, long mast, a cage and a dome on top (alpha texture, 14 x 40 plane)
+function lampSilTex() {
+  if (typeof document === 'undefined') return null; // node tests have no canvas
+  const cv = document.createElement('canvas'); cv.width = 70; cv.height = 200;
+  const c = cv.getContext('2d'); c.fillStyle = '#020203';
+  c.fillRect(8, 190, 54, 10); c.fillRect(30, 60, 10, 132); // foot, mast
+  c.fillRect(14, 26, 42, 4); c.fillRect(14, 54, 42, 6); // cage rims
+  for (const x of [14, 26, 38, 50]) c.fillRect(x, 28, 6, 28); // cage bars
+  c.beginPath(); c.moveTo(10, 26); c.lineTo(35, 6); c.lineTo(60, 26); c.fill(); // dome
+  return new THREE.CanvasTexture(cv);
+}
 
 export function buildWorld(scene, level, set, opts = {}) {
   const rnd = mulberry32(seedOf(level && level.id));
@@ -75,7 +89,7 @@ export function buildWorld(scene, level, set, opts = {}) {
     // art review item 1: mine walkway planks (per-instance colour carries the variation)
     plank: mat({ color: 0xffffff, roughness: 0.95, metalness: 0, flatShading: true }),
     // art review item 3: road puddles — near-mirror, so the lantern reads as wet highlights
-    puddle: mat({ color: 0x0d1114, roughness: 0.08, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    puddle: mat({ color: 0x2b3742, roughness: 0.3, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     // art review item 5: cold lancet glass in the chapel nave
     lancet: mat({ color: 0x1a2028, roughness: 0.3, metalness: 0.05, emissive: C.moon, emissiveIntensity: 0.6 }),
     candle: mat({ color: 0x2a1a08, roughness: 0.8, emissive: C.flame, emissiveIntensity: 0.9 }),
@@ -311,22 +325,6 @@ export function buildWorld(scene, level, set, opts = {}) {
       }
     }
   }
-  // art review item 3: flat irregular puddle disc, rim vertices jittered so the
-  // highlight breaks up. Radius stays inside 0.5-1.4 m (rim jitter <= 1.1x).
-  function townPuddle(p) {
-    const r = 0.5 + rnd() * 0.9;
-    const seg = 9 + Math.floor(rnd() * 5);
-    const g = new THREE.CircleGeometry(r, seg);
-    const at = g.getAttribute('position');
-    for (let i = 1; i < at.count; i++) { // index 0 is the centre vertex: never move it
-      const s = 0.8 + rnd() * 0.3;
-      at.setXY(i, at.getX(i) * s, at.getY(i) * s);
-    }
-    g.computeVertexNormals();
-    g.rotateX(-Math.PI / 2);
-    g.translate(p.x, p.y + 0.01, p.z);
-    add(M.puddle, g, false);
-  }
 
   if (set === 'town') {
     // art review item 2: cold moon rim from high behind-left of the track start
@@ -343,10 +341,13 @@ export function buildWorld(scene, level, set, opts = {}) {
 
     // ---- first row: shells on BOTH sides every 5-7 m, 5-9 m from the rail
     let side = rnd() < 0.5 ? -1 : 1;
+    const stopDs = (level.stops || []).map((st) => st.u * totalLen);
+    const fronts = { '-1': [], '1': [] }; // F6 (2): what stands on each side, to close the holes near stops
     for (let d = 5; d < Math.max(6, totalLen - 20); d += 5 + rnd() * 2) {
       side = -side;
       const f = frameAt(d);
       const gap = rnd() < 0.25; // every ~4th slot reads as a gap
+      if (gap && stopDs.some((sd) => Math.abs(sd - d) < 25)) continue; // filled below
       if (gap) {
         const roll = rnd();
         if (roll < 0.45) {
@@ -368,8 +369,9 @@ export function buildWorld(scene, level, set, opts = {}) {
       const base = lateral(d, off, 0);
       const faceDir = V(0, 0, 0).subVectors(f.pos, base); faceDir.y = 0; faceDir.normalize();
       const yaw = quatTo(faceDir);
+      fronts[side].push({ d, w: Math.max(w, 5) });
       // claude: Blender-built facades (props.js) replace the front-row boxes when the caller collects slots
-      if (!shed && opts.houseSlots) { opts.houseSlots.push({ pos: [base.x, base.y, base.z], face: [faceDir.x, faceDir.z], narrow }); continue; }
+      if (!shed && opts.houseSlots) { opts.houseSlots.push({ pos: [base.x, base.y, base.z], face: [faceDir.x, faceDir.z], narrow, side }); continue; }
       townShell(base, yaw, w, h, dp, rnd() < 0.5 ? M.dark : M.timber, true);
       townWindows(base, yaw, w, h, dp, 0.25);
       if (shop) { // porch: two posts + a slab roof toward the rail
@@ -385,6 +387,14 @@ export function buildWorld(scene, level, set, opts = {}) {
       if (rnd() < 0.3) townLamp(lateral(d + 2.5, side * 4.4, 0));
     }
 
+    for (const sd of [-1, 1]) { // F6 (2): low walls and narrower houses where the street still has a hole near a stop
+      for (const g of closeGaps(fronts[sd], stopDs)) {
+        const gb = lateral(g.d, sd * 8.6, 0), gf = frameAt(g.d);
+        const fd = V(0, 0, 0).subVectors(gf.pos, gb); fd.y = 0; fd.normalize();
+        townShell(gb, quatTo(fd), g.w, g.kind === 'wall' ? 1.5 : 4.5 + rnd() * 2, 3.5, M.dark, true);
+      }
+    }
+
     // ---- second row: taller silhouettes 14-22 m out, no windows
     let side2 = rnd() < 0.5 ? -1 : 1;
     for (let d = 8; d < Math.max(9, totalLen - 24); d += 9 + rnd() * 5) {
@@ -394,17 +404,6 @@ export function buildWorld(scene, level, set, opts = {}) {
       const base = lateral(d, side2 * (14 + rnd() * 8), 0);
       const faceDir = V(0, 0, 0).subVectors(f.pos, base); faceDir.y = 0; faceDir.normalize();
       townShell(base, quatTo(faceDir), w, h, dp, M.dark, false);
-    }
-
-    // ---- art review item 3: road puddles, 8-14 per 100 m, never on the rails
-    {
-      const want = Math.max(1, Math.round((totalLen / 100) * (8 + rnd() * 6)));
-      for (let i = 0; i < want; i++) {
-        const d = rnd() * totalLen;
-        const s = rnd() < 0.5 ? -1 : 1;
-        const off = s * (1.4 + rnd() * 3.6); // 1.4-5 m from the rail centre
-        townPuddle(lateral(d, off, 0));
-      }
     }
 
     // crooked gravestones near the end
@@ -474,6 +473,57 @@ export function buildWorld(scene, level, set, opts = {}) {
       const cone = new THREE.ConeGeometry(r, h, 6); cone.translate(p.x, p.y + h / 2 - 2, p.z);
       add(M.hill, cone, false);
     }
+  }
+
+  // the flooded galleries: black water over the floor, mist sheets drifting on it, rings where a Hollow will rise
+  function floodedMine() {
+    const pos = [], idx = [], N = Math.ceil(totalLen / 3);
+    for (let i = 0; i <= N; i++) {
+      const f = frameAt(Math.min(totalLen, i * 3));
+      for (const s of [-1, 1]) pos.push(f.pos.x + f.perp.x * s * 4.2, f.pos.y - 0.06, f.pos.z + f.perp.z * s * 4.2);
+      if (i) { const k = (i - 1) * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+    }
+    const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); wg.setIndex(idx); wg.computeVertexNormals();
+    const wm = new THREE.Mesh(wg, M.water); wm.renderOrder = 1; wm.frustumCulled = false; group.add(wm);
+    M.stone.roughness = 0.3; M.stone.color.set(0x5a6c76); M.stone.emissive.set(0x0e2630);
+    M.water.color.set(0x1c3038); M.water.emissive.set(0x0a1c24); M.water.roughness = 0.15; M.water.metalness = 0; // wet rock
+    const mistM = new THREE.MeshBasicMaterial({ color: 0x6a8a98, transparent: true, opacity: 0.09, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    mats.push(mistM);
+    dynamic.mist = [];
+    for (let i = 0; i < 6; i++) {
+      const d = (i + 0.5) * totalLen / 6, f = frameAt(d);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.4), mistM);
+      m.rotation.x = -Math.PI / 2; m.position.set(f.pos.x, f.pos.y - 0.1 + (i % 2) * 0.35, f.pos.z); m.renderOrder = 2; m.frustumCulled = false;
+      group.add(m); dynamic.mist.push({ m, x: m.position.x, z: m.position.z, ph: i * 1.7, ax: f.perp.x, az: f.perp.z });
+    }
+    dynamic.rings = [];
+    dynamic.waterPlane = wm;
+    // the face under the surface at the scare stop: one plane, eyes shut then open (two small canvas textures, swapped by opacity)
+    const wr = level.stops.findIndex((s) => s.waterRise);
+    if (wr >= 0) {
+      const st = level.stops[wr], f = frameAt(st.u * totalLen);
+      const tex = (open) => { // 32x32 RGBA by hand (no canvas: the tests run without a DOM)
+        const N = 32, d = new Uint8Array(N * N * 4);
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+          const r = Math.hypot(x - 15.5, y - 15.5) / 15.5, i = (y * N + x) * 4;
+          let c = 190, a = Math.max(0, 1 - r) * 215;
+          const eye = (x >= 8 && x <= 13 || x >= 19 && x <= 24) && y >= 13 && y <= 15, mouth = x >= 13 && x <= 19 && y === 23;
+          if (eye) { if (open) { c = 240; a = 255; } else { c = 16; a = 255; } }
+          if (mouth) { c = 16; a = 255; }
+          d[i] = c; d[i + 1] = c + 6; d[i + 2] = c + 4; d[i + 3] = a;
+        }
+        const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat); t.needsUpdate = true; return t;
+      };
+      const mk = (open) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: tex(open), transparent: true, depthWrite: false, opacity: open ? 0 : 1 })); m.rotation.x = -Math.PI / 2; m.renderOrder = 2; m.frustumCulled = false; m.visible = false; group.add(m); return m; };
+      dynamic.face = { shut: mk(false), open: mk(true), x: st.waterRise.face[0], z: st.waterRise.face[1], y: f.pos.y - 0.06, stop: wr, def: st.waterRise, leave: -1 };
+    }
+  }
+  function ripple(p) {
+    if (!dynamic.rings) return;
+    const g = new THREE.RingGeometry(0.15, 0.22, 28); g.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x8fb0bc, transparent: true, opacity: 0.8, depthWrite: false }));
+    m.position.set(p[0], p[1] + 1.6 - 0.04, p[2]); m.renderOrder = 3; group.add(m);
+    dynamic.rings.push({ m, age: 0 });
   }
 
   if (set === 'mine') {
@@ -598,7 +648,8 @@ export function buildWorld(scene, level, set, opts = {}) {
       const m = new THREE.Mesh(g, M.water); m.renderOrder = 1;
       group.add(m); dynamic.water.push({ mesh: m, y: p.y, phase: rnd() * 6 });
     }
-    // B4: a lit lamp every 10 m with an amber dust cone (emissive and additive only: no real lights), falling grit
+    if (level.flooded) floodedMine();
+    else    // B4: a lit lamp every 10 m with an amber dust cone (emissive and additive only: no real lights), falling grit
     {
       const lampM = mat({ color: 0x3a2a14, roughness: 0.6, emissive: C.amber, emissiveIntensity: 2.4 });
       const coneM = new THREE.MeshBasicMaterial({ color: 0xc88a3a, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, vertexColors: true });
@@ -728,21 +779,28 @@ export function buildWorld(scene, level, set, opts = {}) {
     }
   }
 
+  let shellRings = null, lampOutline = false;
   if (set === 'cavern') {
     // rough rock shell 15-25 m out, ceiling at 18 m
-    const RINGS = 10, pos = [];
+    const RINGS = 28, pos = [];
     const rings = [];
     for (let i = 0; i <= segs.length; i++) {
       const f = frameAt(Math.min(totalLen, i * 4));
       const r = [];
       for (let k = 0; k < RINGS; k++) {
-        const a = (k / RINGS) * Math.PI * 2;
-        const rad = 15 + rnd() * 10;
-        const y = Math.sin(a) > 0 ? 18 + rnd() * 3 : -2 - rnd() * 2;
-        r.push(V(f.pos.x + f.perp.x * Math.cos(a) * rad, f.pos.y + y, f.pos.z + f.perp.z * Math.cos(a) * rad));
+        const a = (k / RINGS) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
+        const rad = 15 + rnd() * 10 + (c > 0.2 ? 4 : 0); // the far (right) side lies further out
+        // dome above; below, the floor falls away in broken ledges on the far side
+        const y = 1 + (sn > 0 ? Math.pow(sn, 1.5) * (15 + rnd() * 6) : sn * (3 + rnd() * 2)) + (sn < 0 && c > 0.25 ? -sn * 1.6 * c * (0.7 + rnd() * 0.6) : 0);
+        r.push(V(f.pos.x + f.perp.x * c * rad, f.pos.y + y, f.pos.z + f.perp.z * c * rad));
+      }
+      for (let pass = 0; pass < 6; pass++) for (let k = 0; k < RINGS; k++) { // no straight vertical edge over 3 m: ease the step
+        const A = r[k], B = r[(k + 1) % RINGS];
+        if (Math.hypot(A.x - B.x, A.z - B.z) < 0.7 && Math.abs(A.y - B.y) > 2.8) B.y = A.y + Math.sign(B.y - A.y) * 2.8;
       }
       rings.push(r);
     }
+    shellRings = rings;
     for (let i = 0; i < rings.length - 1; i++)
       for (let k = 0; k < RINGS; k++) {
         const b = (k + 1) % RINGS; // claude: index within the ring
@@ -762,6 +820,23 @@ export function buildWorld(scene, level, set, opts = {}) {
       const cone = new THREE.ConeGeometry(0.25 + rnd() * 0.5, h, 5);
       cone.rotateX(Math.PI); cone.translate(p.x, p.y + 17 - h / 2, p.z);
       add(M.stone, cone, false);
+    }
+    { // the Great Lamp's outline, far below and far ahead, a flat black silhouette seen from stop 0 (no light)
+      const f = frameAt(Math.min(totalLen, 60)), p = f.pos.clone().addScaledVector(f.perp, 16);
+      const sil = new THREE.Mesh(new THREE.PlaneGeometry(14, 40), new THREE.MeshBasicMaterial({ map: lampSilTex(), transparent: true, fog: false, side: THREE.DoubleSide }));
+      sil.position.set(p.x, p.y - 9, p.z); sil.lookAt(f.pos.x, p.y - 9, f.pos.z); sil.frustumCulled = false;
+      group.add(sil); lampOutline = true;
+      if (typeof document !== 'undefined') { // a faint warm haze just behind it so the black shape stands out against the dark
+        const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+        const cx = cv.getContext('2d'), gr = cx.createRadialGradient(32, 32, 2, 32, 32, 32);
+        gr.addColorStop(0, 'rgba(255,150,60,0.55)'); gr.addColorStop(1, 'rgba(255,150,60,0)');
+        cx.fillStyle = gr; cx.fillRect(0, 0, 64, 64);
+        const haze = new THREE.Mesh(new THREE.PlaneGeometry(40, 60), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide }));
+        const dir = new THREE.Vector3(p.x - f.pos.x, 0, p.z - f.pos.z).normalize();
+        haze.position.set(p.x + dir.x * 1.5, p.y - 9, p.z + dir.z * 1.5); haze.lookAt(f.pos.x, p.y - 9, f.pos.z); haze.frustumCulled = false;
+        haze.renderOrder = -1;
+        group.add(haze);
+      }
     }
     // glowing-dead giant lamp near the end
     {
@@ -813,6 +888,7 @@ export function buildWorld(scene, level, set, opts = {}) {
     // shortcut: a free-standing stone doorway in front of the houses; a door in a real facade needs M9's Blender houses
     for (const x of [-1.3, 1.3]) boxAt(door, M.stone, 0.8, 3.2, 0.22, x, 1.6, -0.04);
     boxAt(door, M.stone, 3.4, 0.5, 0.22, 0, 3.05, -0.05);
+    for (const b of doorShell(d.side)) boxAt(door, b.kind === 'board' ? M.timber : M.stone, b.size[0], b.size[1], b.size[2], b.at[0], b.at[1], b.at[2]);
     // a return wall on the near side, so whoever waits behind the door can't be seen from up the road
     boxAt(door, M.stone, 0.24, 2.9, 1.8, d.side * 1.2, 1.45, -0.9);
   }
@@ -854,6 +930,12 @@ export function buildWorld(scene, level, set, opts = {}) {
 
   function update(dt, game, calmFlash) {
     t += dt;
+    for (const w of dynamic.mist || []) { w.m.position.x = w.x + w.ax * Math.sin(t * 0.25 + w.ph) * 1.5; w.m.position.z = w.z + w.az * Math.sin(t * 0.25 + w.ph) * 1.5; }
+    if (dynamic.rings) for (let i = dynamic.rings.length - 1; i >= 0; i--) {
+      const r = dynamic.rings[i]; r.age += dt;
+      r.m.scale.setScalar(1 + r.age * 5); r.m.material.opacity = Math.max(0, 0.8 * (1 - r.age / 1.2));
+      if (r.age > 1.2) { group.remove(r.m); r.m.geometry.dispose(); r.m.material.dispose(); dynamic.rings.splice(i, 1); }
+    }
     // brazier flicker
     for (const b of braziers.values()) {
       if (!b.lit || !b.light) continue;
@@ -871,6 +953,18 @@ export function buildWorld(scene, level, set, opts = {}) {
       const g = dynamic.grit, dt = Math.min(0.1, t - (g.t || t)); g.t = t;
       for (let i = 0; i < g.v.length; i++) { const y = g.pos[i * 3 + 1] - g.v[i] * dt; g.pos[i * 3 + 1] = y < 0 ? y + 4 : y; }
       g.geo.attributes.position.needsUpdate = true;
+    }
+    if (dynamic.face && game) { // galleries stop 7: the water climbs over the rail and holds; the face under it opens its eyes
+      const fc = dynamic.face, here = game.phase === 'stop' && game.rider.stopIndex === fc.stop && game.stopStats;
+      const tt = here ? game.t - game.stopStats.t0 : -1;
+      if (here) fc.leave = -1; else if (fc.leave >= 0 || fc.seen) fc.leave = fc.leave < 0 ? 0 : fc.leave + Math.min(0.1, dt);
+      if (here) fc.seen = true;
+      const h = here ? waterRiseHeight(tt, fc.def) : fc.seen ? waterRiseHeight(99, fc.def, fc.leave) : 0;
+      dynamic.waterPlane.position.y = h;
+      const vis = h > 0.05, eyes = here ? faceEyes(tt, fc.def) : 0;
+      fc.shut.visible = fc.open.visible = vis;
+      fc.shut.position.set(fc.x, fc.y + h - 0.05, fc.z); fc.open.position.copy(fc.shut.position);
+      fc.shut.material.opacity = 1 - eyes; fc.open.material.opacity = eyes;
     }
     // candle / water shimmer
     for (const w of dynamic.water) {
@@ -901,5 +995,5 @@ export function buildWorld(scene, level, set, opts = {}) {
     dynamic.water.length = 0;
   }
 
-  return { occluders, update, setBrazierLit, dispose };
+  return { occluders, update, setBrazierLit, ripple, dispose, waterY: () => (dynamic.waterPlane ? dynamic.waterPlane.position.y : 0), stats: { shell: shellRings ? shellRings.map((r) => r.map((v) => v.toArray())) : null, lampOutline, flooded: !!level.flooded, lamps: (dynamic.lamps || []).length, waterPlane: !!dynamic.waterPlane, mist: (dynamic.mist || []).length } };
 }

@@ -2,6 +2,7 @@
 // One TRELLIS-made mesh on a ~20-bone rig with authored clips; actors.js falls back to the primitive kit
 // if the model is missing. Contract with actors.js: build() returns the usual actor fields
 // { group, mats, eyes, eyeMats, hits, anim:{kind:'skinned', ...} }; animate/hurt/kill/death drive the mixer.
+import { FOREMAN_BLOOM } from './looks.js';
 import * as THREE from 'three';
 import { applyRim } from './rim.js';
 import { pickGait, gaitRate } from './gait.js';
@@ -140,7 +141,7 @@ export function buildSkinned(kind, deps, id) {
     o.material.userData.unlit = o.material.color.clone().multiply(new THREE.Color(...K.unlit));
     o.material.roughness = 0.92; o.material.metalness = 0;
     if (K.ghost && !o.name.startsWith('lamp')) { Object.assign(o.material, { transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }); o.material.emissive = new THREE.Color(0.45, 0.55, 0.75); o.material.emissiveMap = o.material.map; o.material.emissiveIntensity = 0.5; }
-    if ((kind === 'foreman' || kind === 'lamplighter') && o.name.startsWith('lamp')) { lampMat = o.material; o.material.userData.unlit = null; o.material.emissive = new THREE.Color(1, 0.85, 0.6); o.material.emissiveMap = o.material.map; o.material.emissiveIntensity = 0.9; } else mats.push(o.material);
+    if ((kind === 'foreman' || kind === 'lamplighter') && o.name.startsWith('lamp')) { lampMat = o.material; o.material.userData.unlit = null; o.material.emissive = new THREE.Color(1, 0.85, 0.6); o.material.emissiveMap = o.material.map; o.material.emissiveIntensity = kind === 'foreman' ? 0.9 * FOREMAN_BLOOM : 0.9; } else mats.push(o.material);
     skins.push(o);
   });
   const bone = (n) => model.getObjectByName(n);
@@ -175,10 +176,10 @@ export function buildSkinned(kind, deps, id) {
   let lamp = null;
   if ((kind === 'foreman' || kind === 'lamplighter') && bone('handR')) {
     const at = K.lampAt || [0, 0.2, 0];
-    const glow = deps.glow(0xffb347); glow.position.set(...at); glow.scale.setScalar(0.16); glow.material.opacity = 0.6;
+    const glow = deps.glow(0xffb347); glow.position.set(...at); glow.scale.setScalar(kind === 'foreman' ? 0.16 * FOREMAN_BLOOM * 1.5 : 0.16); glow.material.opacity = kind === 'foreman' ? 0.6 * FOREMAN_BLOOM : 0.6;
     const light = new THREE.PointLight(0xffb347, 2.5, 6, 1.5); light.position.set(...at);
     bone('handR').add(glow, light);
-    lamp = { glow, light, mat: lampMat, base: K.lampBase || 6 };
+    lamp = { glow, light, mat: lampMat, base: (K.lampBase || 6) * (kind === 'foreman' ? FOREMAN_BLOOM : 1) };
   }
   const mixer = new THREE.AnimationMixer(model);
   const act = {};

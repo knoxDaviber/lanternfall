@@ -7,8 +7,6 @@
 
 import * as THREE from 'three';
 
-const UP = new THREE.Vector3(0, 1, 0);
-const BACK = new THREE.Vector3(0, 0, 1);
 const LATHE_SEGMENTS = 8;
 
 // Tapered capsule: fat at the base, thinner toward the tip, rounded off at the
@@ -28,13 +26,6 @@ function limbGeo(rBase, rTip, length) {
   return new THREE.LatheGeometry(pts, LATHE_SEGMENTS);
 }
 
-// Squashed sphere: the palm pad.
-function palmGeo(r) {
-  const g = new THREE.SphereGeometry(r, 10, 8);
-  g.scale(1, 0.7, 1.1);
-  return g;
-}
-
 function box(w, h, d, mat, x, y, z) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
   m.position.set(x, y, z);
@@ -46,103 +37,6 @@ function barrelGeo(r, len) {
   const g = new THREE.CylinderGeometry(r, r, len, 12);
   g.rotateX(Math.PI / 2);
   return g;
-}
-
-// Forearm: sleeve lathe with the wider cuff end at the wrist, tapering away.
-function sleeveMesh(mat, rCuff, rArm, length, dir, at) {
-  const m = new THREE.Mesh(limbGeo(rCuff, rArm, length), mat);
-  m.position.copy(at);
-  m.quaternion.setFromUnitVectors(UP, dir);
-  return m;
-}
-
-// A finger: knuckle sphere plus two tapered segments, the joint curled round.
-function finger(mat, o) {
-  const { x, y, z, r, l1, l2, curl, rx = 0, ry = 0, rz = 0 } = o;
-  const root = new THREE.Group();
-  root.position.set(x, y, z);
-  root.rotation.set(rx, ry, rz);
-  root.add(new THREE.Mesh(new THREE.SphereGeometry(r * 1.2, 8, 6), mat));
-  root.add(new THREE.Mesh(limbGeo(r, r * 0.85, l1), mat));
-  const joint = new THREE.Object3D();
-  joint.position.y = l1 * 0.95;
-  joint.rotation.x = curl;
-  root.add(joint);
-  joint.add(new THREE.Mesh(limbGeo(r * 0.85, r * 0.68, l2), mat));
-  return root;
-}
-
-export function buildHandL(mats) {
-  const hand = new THREE.Group();
-  hand.name = 'hand-l';
-
-  hand.add(new THREE.Mesh(palmGeo(0.034), mats.glove));
-
-  // forearm leaving the palm toward -y/+z, length 0.2
-  const armDir = new THREE.Vector3(0, -0.55, 0.83).normalize();
-  const cuffAt = new THREE.Vector3(0, -0.014, 0.008);
-  hand.add(sleeveMesh(mats.sleeve, 0.05, 0.034, 0.2, armDir, cuffAt));
-
-  const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.01, 5, 14), mats.glove);
-  cuff.position.copy(cuffAt).addScaledVector(armDir, 0.014);
-  cuff.quaternion.setFromUnitVectors(BACK, armDir);
-  hand.add(cuff);
-
-  // four fingers 0.013 apart along x, curled 80 degrees round the bail
-  for (let i = 0; i < 4; i++) {
-    hand.add(finger(mats.glove, {
-      x: -0.0195 + i * 0.013, y: -0.014, z: -0.03,
-      rx: Math.PI - 0.12, r: 0.0085 - i * 0.0004,
-      l1: 0.026, l2: 0.022, curl: -1.4,
-    }));
-  }
-
-  // thumb on the -x side, wrapped over
-  hand.add(finger(mats.glove, {
-    x: -0.03, y: -0.004, z: 0.014,
-    rx: Math.PI * 0.72, rz: 0.55, r: 0.011,
-    l1: 0.028, l2: 0.023, curl: -1.0,
-  }));
-
-  return hand;
-}
-
-export function buildHandR(mats) {
-  const hand = new THREE.Group();
-  hand.name = 'hand-r';
-
-  const palm = new THREE.Mesh(palmGeo(0.032), mats.glove);
-  palm.position.set(0.006, 0, 0.028);
-  hand.add(palm);
-
-  // three fingers curled round the front of the grip
-  for (let i = 0; i < 3; i++) {
-    hand.add(finger(mats.glove, {
-      x: 0.024, y: 0.016 - i * 0.016, z: 0.012 - i * 0.002,
-      rx: -0.1 - i * 0.06, rz: Math.PI * 0.5, r: 0.0082 - i * 0.0006,
-      l1: 0.024, l2: 0.02, curl: -1.15 - i * 0.12,
-    }));
-  }
-
-  // index finger straight along the trigger guard
-  hand.add(finger(mats.glove, {
-    x: 0.019, y: 0.03, z: 0.012,
-    rx: -Math.PI * 0.5 - 0.18, rz: 0.12, r: 0.0086,
-    l1: 0.027, l2: 0.022, curl: -0.3,
-  }));
-
-  // thumb over the hammer side
-  hand.add(finger(mats.glove, {
-    x: -0.014, y: 0.026, z: 0.026,
-    rx: -Math.PI * 0.5 + 0.25, rz: 0.4, r: 0.011,
-    l1: 0.028, l2: 0.023, curl: -0.55,
-  }));
-
-  // forearm going back and down
-  const armDir = new THREE.Vector3(0.12, -0.72, 0.68).normalize();
-  hand.add(sleeveMesh(mats.sleeve, 0.045, 0.03, 0.16, armDir, new THREE.Vector3(0.012, -0.02, 0.04)));
-
-  return hand;
 }
 
 // Stock: a box whose top vertices are raised into a rounded comb and whose

@@ -1,6 +1,7 @@
 // Camera placement: on the rail, turning with the aim, plus recoil and shake.
 import * as THREE from 'three';
 import * as G from '../core/game.js';
+import { runawayFeel } from '../core/runawayshow.js';
 import { cameraLook } from '../core/rail.js';
 import { BASE_FOV } from '../core/framing.js';
 import { TURN_YAW, TURN_PITCH, cartSway } from './cart_motion.js';
@@ -22,7 +23,7 @@ export function placeCamera(run, dt, { camera, mouse, settings }) {
     camera.fov += (wantFov - camera.fov) * (1 - Math.exp(-dt * 3));
     camera.updateProjectionMatrix();
   }
-  const target = cameraLook(g.rider, g.rail);
+  const target = cameraLook(g.rider, g.rail, !!g.pursuer);
   // Only the game turns you round (the looks back down the line). Ease the angles, not the look point:
   // a point easing from ahead to behind goes through your own head and flips the view in one frame.
   const tx = target[0] - p[0], ty = target[1] - p[1], tz = target[2] - p[2];
@@ -49,6 +50,11 @@ export function placeCamera(run, dt, { camera, mouse, settings }) {
   run.grabTilt = (run.grabTilt || 0) + (want - (run.grabTilt || 0)) * (1 - Math.exp(-dt * 12));
   const shake = settings.calmMotion || !gr ? 0 : Math.sin(g.t * 38) * 0.004;
   camera.rotateZ(run.sway.roll + run.grabTilt + shake);
+  if (g.runaway && !settings.calmMotion) { // F7: the cart shakes harder as it speeds up
+    const f = runawayFeel(g.runaway).shake;
+    camera.rotateZ(Math.sin(g.t * 47) * 0.006 * f + (Math.random() - 0.5) * 0.012 * f);
+    camera.rotateX(Math.sin(g.t * 31) * 0.004 * f);
+  }
   if (run.shake > 0 && (!settings.shake || settings.calmMotion)) run.shake = 0;
   if (run.shake > 0) {
     run.shake = Math.max(0, run.shake - dt);

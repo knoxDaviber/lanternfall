@@ -16,8 +16,9 @@
 //  - `damage()` is a no-op while the player is dead, so hit/damage events are
 //    suppressed once the lantern has gone out.
 
+import { grade, STAKES } from './stakes.js';
 import { mulberry32 } from './rng.js';
-import { floorAt, steer, isFree } from './layout.js';
+import { floorAt, steer, isFree, pullToTrack } from './layout.js';
 import { separate } from './separation.js';
 import { gradeStop } from './grade.js';
 import { makeEvent, updateEvent, shootEvent, blocksClear, fuelBlast } from './events.js';
@@ -27,6 +28,8 @@ import { wardOf, preyWorld, releasePrey, strikeWard } from './escort.js';
 import { add, dist } from './vec.js';
 import { CHASE, makeRunners, updateRunner, runnerPos } from './chase.js';
 import { RUNAWAY, makeRunaway, hitBrake, updateRunaway } from './runaway.js';
+import { shootCrawl, flareCrawl } from './crawl.js';
+import { makePursuer, hitPursuer, flarePursuer, updatePursuer } from './pursuer.js';
 import { stepBlackout, darkWith } from './blackout.js';
 import { makeWeak, updateWeak, hitWeak } from './weak.js';
 import { makeRail, makeRider, sampleRail, updateRider, releaseRider } from './rail.js';
@@ -45,9 +48,10 @@ import {
   lightRadius,
 } from './player.js';
 import { makeWeather, updateWeather, lightningActive, isLit } from './light.js';
-import { spawnEnemy, updateEnemy, hitEnemy, burnEnemy, isBusy } from './enemies.js';
+import { spawnEnemy, updateEnemy, hitEnemy, burnEnemy, isBusy, typeDef } from './enemies.js';
 import { makeBoss, updateBoss, hitHeart, heartWorldPos } from './boss.js';
 import { makeSpit, makeDrop, updateProjectiles, shootProjectile } from './projectiles.js';
+import { makeStreak, streakHit, streakStop } from './streak.js';
 import { makeDirector, startStop, updateDirector, onEnemyRemoved, stopCleared, stopTimedOut } from './waves.js';
 import {
   makeScore,
@@ -92,6 +96,8 @@ const ESCORT_OIL = 15;
 const ESCORT_PTS = 500;
 /** Slow-motion factor while a stop-clear flourish plays. */
 const SLOWMO_FACTOR = 0.3;
+const WINDUP_PUSH = 1.5; // P7: a shot in the wind-up throws the enemy back
+const WINDUP_SLOW = 0.3, WINDUP_SLOW_FACTOR = 0.5;
 /** Seconds of 'clearing' after a stop is cleared / times out. */
 const CLEAR_TIME = 0.6;
 const CLEAR_TIME_TIMEOUT = 1.0;
@@ -166,17 +172,21 @@ export function makeGame(level, seed = 1, oil = PLAYER.maxOil, opts = {}) {
     runaway: null, // the runaway cart (core/runaway.js), set on the ride to a stop with `runaway`
     blackout: 0, // 0..1, the chapel blackout (core/blackout.js)
     ran: -1, // stop whose runaway has started
+    pursuer: null, // the Pursuer (core/pursuer.js), alive on the ride to a stop with `pursuer`
+    pur: -1, // stop whose pursuer has started
     weak: null, // the boss's weak points (core/weak.js)
     braziers: [],
     weather: makeWeather(rng),
     score: makeScore(),
     grades: [],
+    streak: makeStreak(),
     stopStats: null,
     finds: 0,
-    findsTotal: level.stops.reduce((n, st) => n + (st.finds?.length || 0), 0) + (level.secrets?.length || 0),
+    findsTotal: level.stops.reduce((n, st) => n + (st.finds || []).filter((f) => !String(f.id).startsWith('pickup-')).length, 0) + (level.secrets?.length || 0),
     nextId: 1,
     boss: null,
     hard: !!opts.hard,
+    lesson: !!opts.lesson, // first visit to chapter 1: the first drop holds the game still
     lamps: [...(opts.lamps || [])], // E4: chapters whose Lamplighter was saved (from the save)
     lampKept: false, // E4: saved in this chapter
     easy: !!opts.easy && !opts.hard,
@@ -202,20 +212,30 @@ function killKind(type, headshot) {
   return 'kill';
 }
 
+/** An ordinary kill drops oil this share as often as the band says. */
+export const ORDINARY_DROP = 0.9;
+
 /** Apply an enemy 'killed' event: score, oil drop, director bookkeeping. */
 function applyKill(s, ev, type) {
+  // P6: the lesson's first kill always leaves oil, whatever the roll said
+  if (!s.dropped && s.lesson && !(ev.drop > 0) && typeDef(type)?.dropSize > 0) ev = { ...ev, drop: typeDef(type).dropSize, sure: true };
   s.score = onKill(s.score, s.t, killKind(type, ev.headshot));
   // F2: oil drops by need: the chance factor by oil band (above 60, 35 to 60, below 35); a factor over 1 makes the drop bigger instead
   const bands = s.level.drops ?? [1, 1.2, 1.2];
   const f = bands[s.player.oil > 60 ? 0 : s.player.oil >= 35 ? 1 : 2];
   // P6: the first drop of a run is certain, so the lesson always happens
-  const dropSize = ev.drop > 0 && ((!s.dropped && bands[0] > 0) || s.rng() < f) ? Math.round(ev.drop * Math.max(1, f) * (s.level.dropScale ?? 1)) : 0;
+  // P7b: skill is oil: head shots, wind-up kills and doubles (ev.sure) always drop; an ordinary kill drops less often
+  const sure = !!ev.sure && f > 0; // a chapter that drops nothing at this oil (band 0) still drops nothing
+  const dropSize = ev.drop > 0 && (sure || (!s.dropped && bands[0] > 0) || s.rng() < f * ORDINARY_DROP) ? Math.round(ev.drop * Math.max(1, f) * (s.level.dropScale ?? 1)) : 0;
   if (dropSize > 0) {
-    if (!s.dropped) s.hitstop = 1.2; // P6: everything holds still while the first drop hangs and glows
+    let at = [ev.pos[0], ev.pos[1] + 1.0, ev.pos[2]];
+    if (!s.dropped && s.lesson) { // P6: everything holds still while the first drop hangs and glows, close enough to see
+      s.hitstop = 1.2;
+      const pp = playerPos(s), k = 0.7;
+      at = [at[0] + (pp[0] - at[0]) * k, at[1] + 0.3, at[2] + (pp[2] - at[2]) * k];
+    }
     s.dropped = true;
-    s.projectiles = s.projectiles.concat([
-      makeDrop(s.nextId++, [ev.pos[0], ev.pos[1] + 1.0, ev.pos[2]], dropSize),
-    ]);
+    s.projectiles = s.projectiles.concat([makeDrop(s.nextId++, at, dropSize)]);
   }
   // claude: a tin of buckshot: always from foremen, often from wailers, rarely from the rest
   const shellChance = type === 'foreman' ? 1 : type === 'wailer' ? 0.5 : 0.04;
@@ -232,6 +252,7 @@ function applyDamage(s, amount, id) {
   const scaled = amount * (s.level.dmgScale ?? 1); // P4-12: per-chapter bite
   s.player = damage(s.player, s.hard ? scaled * HARD.dmg : s.easy ? scaled * EASY.dmg : scaled);
   if (!(s.player.oil < before)) return false;
+  s.lastHit = before - s.player.oil; // the oil really lost, for playerHit.dmg
   s.score = onDamage(s.score);
   if (s.stopStats) s.stopStats = { ...s.stopStats, damage: s.stopStats.damage + before - s.player.oil };
   return true;
@@ -264,6 +285,8 @@ function gradeEnd(s, events, timedOut) {
     shots: s.score.shots - st.shots, hits: s.score.hits - st.hits, damage: st.damage, timedOut,
   });
   s.grades = (s.grades || []).concat(grade);
+  { const r = streakStop(s.streak || makeStreak(), { hit: st.damage > 0, timedOut, stopPoints: s.score.score - (st.pts0 || 0) }); // P7b
+    s.streak = r.streak; events.push(...r.events); if (r.bonus) s.score = { ...s.score, score: s.score.score + r.bonus }; }
   events.push({ type: 'stopGrade', grade, index: st.index });
   if (grade === 'S') {
     s.player = { ...s.player, buck: (s.player.buck || 0) + S_SHELLS, weapon: 'scattergun' };
@@ -278,7 +301,7 @@ function updateCounts(s, dt, events) {
     const r = tickCountdown(c, dt);
     for (const ev of r.events) {
       events.push(ev);
-      if (ev.type === 'countFail' && c.dmg > 0 && isExposed(s.player) && applyDamage(s, c.dmg, c.id)) events.push({ type: 'playerHit', dmg: c.dmg, by: c.id });
+      if (ev.type === 'countFail' && c.dmg > 0 && isExposed(s.player) && applyDamage(s, c.dmg, c.id)) events.push({ type: 'playerHit', dmg: Math.round(s.lastHit), by: c.id });
     }
     return r.countdown;
   });
@@ -293,12 +316,22 @@ function updatePieces(s, dt, events) {
     for (const ev of res.events) {
       events.push(ev);
       if (ev.type === 'setFail' && ev.dmg > 0 && isExposed(s.player) && applyDamage(s, ev.dmg, ev.id)) {
-        events.push({ type: 'playerHit', dmg: ev.dmg, by: ev.id });
+        events.push({ type: 'playerHit', dmg: Math.round(s.lastHit), by: ev.id });
+        if (ev.kind === 'falling') events.push({ type: 'rubble', side: (s.rng() < 0.5 ? 'left' : 'right'), secs: 4 });
       } else if (ev.type === 'crush') crush(s, ev, events);
       else if (ev.type === 'lit') s.zones = s.zones.concat({ id: ev.id, center: ev.center, radius: ev.radius, fire: true, until: ev.secs ? s.t + ev.secs : null });
     }
     return res.event;
   });
+}
+
+/** P7: a rock shot in the last fifth of its fall lands on the nearest enemy instead. */
+function perfectFall(s, ev, events) {
+  if (!ev.perfect || ev.kind !== 'falling') return;
+  const eye = playerPos(s), d = (e) => Math.hypot(e.pos[0] - eye[0], e.pos[2] - eye[2]);
+  const near = s.enemies.filter((e) => e.alive).sort((a, b) => d(a) - d(b))[0];
+  events.push({ type: 'm_perfect' });
+  if (near) crush(s, { center: [near.pos[0], 0, near.pos[2]], radius: 3 }, events);
 }
 
 function crush(s, ev, events) {
@@ -320,7 +353,7 @@ function crush(s, ev, events) {
 /** The cart hits the barricade: damage that never takes the last oil; the ride goes on at 1x. */
 function crashRunaway(s, ev, events) {
   events.push(ev);
-  if (ev.dmg > 0 && applyDamage(s, ev.dmg, 'barricade')) events.push({ type: 'playerHit', dmg: ev.dmg, by: 'barricade' });
+  if (ev.dmg > 0 && applyDamage(s, ev.dmg, 'barricade')) events.push({ type: 'playerHit', dmg: Math.round(s.lastHit), by: 'barricade' });
   s.runaway = null;
 }
 
@@ -349,7 +382,7 @@ function updateChase(s, dt, events) {
     const n = res.runner;
     for (const ev of res.events) {
       events.push(ev);
-      if (ev.type === 'claw' && ev.dmg > 0 && applyDamage(s, ev.dmg, ev.id)) events.push({ type: 'playerHit', dmg: ev.dmg, by: ev.id, pos: e.pos }); // gone by dispatch time
+      if (ev.type === 'claw' && ev.dmg > 0 && applyDamage(s, ev.dmg, ev.id)) events.push({ type: 'playerHit', dmg: Math.round(s.lastHit), by: ev.id, pos: e.pos }); // gone by dispatch time
     }
     if (n.state === 'gone') { events.push({ type: 'vanished', id: n.id }); s.enemies = s.enemies.filter((x) => x.id !== n.id); continue; }
     kept.push(n);
@@ -366,7 +399,11 @@ function updateChase(s, dt, events) {
 
 /** Spawn one wave def as an enemy record. */
 function spawnFromDef(s, def) {
-  s.enemies = s.enemies.concat([spawnEnemy(def.id, def.type, { ...def, delay: 0 })]); // the director has already waited
+  let e = spawnEnemy(def.id, def.type, { ...def, delay: 0 }); // the director has already waited
+  const ceil = s.level.layout?.ceiling || 0;
+  if (e.crawl && s.enemies.filter((x) => x.crawl && x.crawl.surface === 'ceiling').length >= 2) e = { ...e, crawl: null }; // at most 2 on the roof at once
+  if (e.crawl) e = ceil > 0 ? { ...e, crawl: { ...e.crawl, pos: [e.pos[0], ceil, e.pos[2]] }, pos: [e.pos[0], floorAt(s.level.layout, e.pos[0], e.pos[2]) + ceil, e.pos[2]] } : { ...e, crawl: null }; // born on the roof
+  s.enemies = s.enemies.concat([e]);
 }
 
 /** Drop a dead enemy from the live list (and from the director's alive set). */
@@ -401,10 +438,10 @@ export function updateGame(g, dt, input) {
   let simDt = step;
   if (slowmo > 0) {
     slowmo = Math.max(0, slowmo - step);
-    simDt = step * SLOWMO_FACTOR;
+    simDt = step * (g.slowF || SLOWMO_FACTOR);
   }
 
-  const s = { ...g, t: g.t + simDt, slowmo };
+  const s = { ...g, t: g.t + simDt, slowmo, slowF: slowmo > 0 ? g.slowF : 0 };
   const duck = !!(input && input.duck);
 
   // 4. Flare: spend oil, double the radius, burn everything nearby.
@@ -412,6 +449,13 @@ export function updateGame(g, dt, input) {
     s.player = flare(s.player);
     const pp = playerPos(s);
     const reach = lightRadius(s.player) * 2;
+    s.enemies = s.enemies.map((e) => { // every Lurker on the roof or wall drops, whatever the distance
+      if (!e.alive || !e.crawl || e.state !== 'approach') return e;
+      const fc = flareCrawl(e.crawl);
+      if (!fc.events.length) return e;
+      events.push(...fc.events.map((ev) => ({ ...ev, id: e.id, pos: [...e.pos] })));
+      return { ...e, crawl: fc.crawl };
+    });
     const kept = [];
     for (const e of s.enemies) {
       if (!e.alive || dist(e.pos, pp) > reach) {
@@ -421,7 +465,7 @@ export function updateGame(g, dt, input) {
       const res = burnEnemy(e, pp);
       for (const ev of res.events) {
         events.push(ev);
-        if (ev.type === 'duelFoul' && applyDamage(s, ev.dmg, ev.id)) events.push({ type: 'playerHit', dmg: ev.dmg, by: ev.id });
+        if (ev.type === 'duelFoul' && applyDamage(s, ev.dmg, ev.id)) events.push({ type: 'playerHit', dmg: Math.round(s.lastHit), by: ev.id });
         if (ev.type === 'killed') {
           applyKill(s, ev, e.type);
           removeEnemy(s, ev.id);
@@ -431,6 +475,7 @@ export function updateGame(g, dt, input) {
       else removeEnemy(s, e.id);
     }
     s.enemies = kept;
+    if (s.pursuer) { const fr = flarePursuer(s.pursuer); s.pursuer = fr.pursuer; events.push(...fr.events); }
     events.push({ type: 'flare' });
   }
 
@@ -454,6 +499,11 @@ export function updateGame(g, dt, input) {
       s.runaway = makeRunaway(rs.runaway);
       events.push({ type: 'runawayStart', time: s.runaway.time, hits: s.runaway.need });
     }
+    if (rs?.pursuer && s.pur !== s.rider.stopIndex && s.rider.state === 'moving' && (rs.u - s.rider.u) * s.rail.length <= 22 * s.rail.speed) {
+      s.pur = s.rider.stopIndex; // starts 22 s before the stop
+      s.pursuer = makePursuer(rs.pursuer);
+      events.push({ type: 'pursuerStart', gap: s.pursuer.gap });
+    }
     let rdt = simDt;
     if (s.runaway) {
       const ru = updateRunaway(s.runaway, simDt, s.player.oil);
@@ -461,7 +511,17 @@ export function updateGame(g, dt, input) {
       rdt = simDt * (s.runaway.state === 'crashed' ? 1 : s.runaway.speed);
       for (const ev of ru.events) crashRunaway(s, ev, events);
     }
+    if (rs?.posts) rdt *= 0.6; // the walk: slowly past the lamp posts
     s.rider = updateRider(s.rider, s.rail, rdt);
+    if (s.pursuer) {
+      const pu = updatePursuer(s.pursuer, simDt, { ducked: s.player.duck >= 0.5, oil: s.player.oil });
+      s.pursuer = pu.pursuer;
+      for (const ev of pu.events) {
+        events.push(ev);
+        if (ev.type === 'pursuerBite' && ev.dmg > 0 && applyDamage(s, ev.dmg, 'pursuer')) events.push({ type: 'playerHit', dmg: Math.round(s.lastHit), by: 'pursuer' });
+      }
+      if (s.pursuer.state === 'gone' || s.rider.state === 'stopped') { if (s.pursuer.state !== 'gone') events.push({ type: 'pursuerGone' }); s.pursuer = null; }
+    }
     if (s.runaway && s.rider.state === 'stopped') { // arrived: only a held brake saves the barricade
       if (s.runaway.state === 'run') crashRunaway(s, { type: 'crash', dmg: Math.min(s.runaway.dmg, Math.max(0, s.player.oil - RUNAWAY.floor)) }, events);
       s.runaway = null;
@@ -469,6 +529,11 @@ export function updateGame(g, dt, input) {
     for (const x of s.level.secrets || []) { // P9: live only while the cart passes its window
       const open = s.rider.state === 'moving' && s.rider.u >= x.u0 && s.rider.u <= x.u1 && !s.runaway;
       const has = s.projectiles.some((p) => p.id === x.id);
+      if (open && has) { // one soft tick every 0.8 s of ride while it is in the open, from its side
+        const k = Math.floor(((s.rider.u - x.u0) * s.rail.length) / (0.8 * (s.rail.speed || 4)));
+        s.secretTicks = { ...(s.secretTicks || {}) };
+        if (s.secretTicks[x.id] !== k) { s.secretTicks[x.id] = k; events.push({ type: 'secretTick', id: x.id, pan: x.side || 0 }); }
+      }
       if (open && !has && !(s.secretsDone || []).includes(x.id)) s.projectiles = s.projectiles.concat([{ ...makeDrop(x.id, x.pos, 0, 'find'), find: x }]);
       else if (!open && has) s.projectiles = s.projectiles.filter((p) => p.id !== x.id);
     }
@@ -477,8 +542,11 @@ export function updateGame(g, dt, input) {
       const warn = d - s.rail.speed * 1.4;
       if (before < warn && now >= warn) events.push({ type: 'beamWarn' });
       if (before < d && now >= d) {
-        if (s.player.duck >= 0.5) events.push({ type: 'beamDodged' });
-        else if (applyDamage(s, 12, 'beam')) events.push({ type: 'beamHit' }, { type: 'playerHit', dmg: 12, by: 'beam' });
+        if (s.player.duck >= 0.5) {
+          events.push({ type: 'beamDodged' });
+          if (grade(s.player.duckHeld < 0.3 ? 1 : 0.5, false) === 'perfect') { s.player = addOil(s.player, STAKES.beam.perfect); events.push({ type: 'm_perfect' }); }
+        }
+        else if (applyDamage(s, STAKES.beam.miss, 'beam')) events.push({ type: 'beamHit' }, { type: 'playerHit', dmg: Math.round(s.lastHit), by: 'beam' });
       }
     }
     if (s.rider.state === 'moving') startChase(s);
@@ -498,7 +566,7 @@ export function updateGame(g, dt, input) {
       s.counts = [];
       s.innocentShot = false;
       for (const d of stop?.countdowns || []) { const r = startCountdown({ ...makeCountdown(d), dmg: d.dmg || 0, reward: d.reward || 0 }); s.counts.push(r.countdown); events.push(...r.events); }
-      s.stopStats = { index, t0: s.t, clock: (stop && stop.clock) || 60, shots: s.score.shots, hits: s.score.hits, damage: 0 };
+      s.stopStats = { index, t0: s.t, clock: (stop && stop.clock) || 60, shots: s.score.shots, hits: s.score.hits, damage: 0, pts0: s.score.score };
       for (const x of stop?.finds || []) s.projectiles = s.projectiles.concat([{ ...makeDrop(x.id, x.pos, 0, 'find'), find: x }]);
       if (stop && stop.boss) { s.boss = makeBoss(stop.boss.pos, s.rng); s.weak = makeWeak(); } // claude: boss stop
       events.push({ type: 'stopStart', index, boss: !!(stop && stop.boss) });
@@ -512,6 +580,7 @@ export function updateGame(g, dt, input) {
   if (s.phase === 'stop') {
     const res = updateDirector(s.director, simDt);
     s.director = res.director;
+    for (const pos of res.ripples) events.push({ type: 'ripple', pos });
     for (const def of res.spawnNow) {
       spawnFromDef(s, def);
       events.push({ type: 'spawn', id: def.id, enemyType: def.type });
@@ -521,7 +590,7 @@ export function updateGame(g, dt, input) {
     updatePieces(s, simDt, events);
     updateCounts(s, simDt, events);
     if (s.zones.some((z) => z.until && z.until <= s.t)) s.zones = s.zones.filter((z) => !z.until || z.until > s.t);
-    if (!bossAlive && stopCleared(s.director) && !(s.pieces || []).some(blocksClear) && !(s.counts || []).some((c) => c.state === 'active')) {
+    if (!bossAlive && stopCleared(s.director) && s.director.t >= (s.level.stops?.[s.rider.stopIndex]?.calm || 0) && !(s.pieces || []).some(blocksClear) && !(s.counts || []).some((c) => c.state === 'active')) {
       s.score = onStopClear(s.score, s.boss ? 0 : s.director.timeLeft, s.player.oil); // claude: boss clock is nominal
       s.phase = 'clearing';
       s.clearT = CLEAR_TIME;
@@ -580,6 +649,8 @@ export function updateGame(g, dt, input) {
     const layout = s.level.layout || { floor: s.level.points }; // the track is the floor (mine climbs)
     const world = {
       floorAt: (x, z) => floorAt(layout, x, z),
+      crawlH: layout.ceiling || 0,
+      roofPull: layout.ceiling > 0 ? (x, z) => pullToTrack(layout, x, z, 1.6) : null, // under the arch, not in the rock
       steer: (pos, to, speed, dt) => steer(layout, pos, to, speed, dt),
       playerPos: pp,
       inView: (p) => inView(input && input.view, pp, p),
@@ -611,7 +682,8 @@ export function updateGame(g, dt, input) {
         else if (ev.type === 'vanished' && e.def?.escort) escortSaved(s, e.id, events);
         if (ev.type === 'claw' || ev.type === 'mothHit') {
           if (applyDamage(s, ev.dmg || 0, ev.id)) {
-            events.push({ type: 'playerHit', dmg: ev.dmg || 0, by: ev.id });
+            events.push({ type: 'playerHit', dmg: Math.round(s.lastHit), by: ev.id });
+            if (e.type === 'grabber' && s.player.buck > 0) { s.player = { ...s.player, buck: 0 }; events.push({ type: 'shellsRipped' }); } // P7: the grab takes the special shells
           }
         } else if (ev.type === 'spit') {
           s.projectiles = s.projectiles.concat([makeSpit(s.nextId++, ev.from, playerPos(s))]);
@@ -632,7 +704,7 @@ export function updateGame(g, dt, input) {
     for (const ev of r.events) {
       events.push(ev);
       if (ev.type === 'bossSweep' && ev.hit) {
-        if (applyDamage(s, ev.dmg || 0, 'boss')) events.push({ type: 'playerHit', dmg: ev.dmg || 0, by: 'boss' });
+        if (applyDamage(s, ev.dmg || 0, 'boss')) events.push({ type: 'playerHit', dmg: Math.round(s.lastHit), by: 'boss' });
       } else if (ev.type === 'bossSummon') {
         for (let k = 0; k < (ev.count || 0); k++) {
           const ang = (k / Math.max(1, ev.count) - 0.5) * 2.4 + (s.rng() - 0.5) * 0.3;
@@ -674,7 +746,7 @@ export function updateGame(g, dt, input) {
     for (const ev of res.events) {
       events.push(ev);
       if (ev.type === 'spitHit' && applyDamage(s, ev.dmg || 0, ev.id)) {
-        events.push({ type: 'playerHit', dmg: ev.dmg || 0, by: ev.id });
+        events.push({ type: 'playerHit', dmg: Math.round(s.lastHit), by: ev.id });
       }
     }
   }
@@ -692,6 +764,8 @@ export function updateGame(g, dt, input) {
     events.push({ type: 'playerDead' });
   }
 
+  { const ph = events.filter((e) => e.type === 'playerHit').pop(); if (ph) { const en = (g.enemies || []).find((x) => x.id === ph.by); s.lastKiller = { by: ph.by, type: en ? en.type : null }; } }
+  if (events.some((e) => e.type === 'playerHit')) { const r = streakHit(s.streak || makeStreak()); s.streak = r.streak; events.push(...r.events); }
   comboEvents(g, s, events);
   return { game: s, events };
 }
@@ -749,6 +823,21 @@ function shot(g, hit, aim) {
     }
     const e = s.enemies[idx];
     const res = hitEnemy(e, hit.zone, s.rng);
+    if (e.state === 'windup' && ['hollow', 'lurker', 'shade', 'foreman'].includes(e.type) && res.events.length) {
+      const pp = playerPos(s);
+      const dx = e.pos[0] - pp[0], dz = e.pos[2] - pp[2], dl = Math.hypot(dx, dz) || 1;
+      if (res.enemy.alive) {
+        res.enemy = { ...res.enemy, pos: [e.pos[0] + dx / dl * WINDUP_PUSH, e.pos[1], e.pos[2] + dz / dl * WINDUP_PUSH] };
+        res.events.push({ type: 'windupBreak', id: e.id, pos: [...res.enemy.pos] });
+      } else if (hit.zone === 'head') {
+        res.events.push({ type: 'windupKill', id: e.id, pos: [...e.pos] });
+        s.slowmo = WINDUP_SLOW; s.slowF = WINDUP_SLOW_FACTOR;
+      }
+    }
+    if (e.crawl && res.events.some((x) => x.type === 'killed') && shootCrawl(e.crawl).events.length) { // shot off the roof: the best shot there is
+      s.score = { ...s.score, score: s.score.score + 50 };
+      res.events.push({ type: 'crawlKill', id: e.id, bonus: 50, pos: [...e.pos] });
+    }
     s.enemies = s.enemies.map((x) => (x.id === e.id ? res.enemy : x)); // claude fix: keep the damaged enemy
     s.score = onHit(s.score);
     for (let ev of res.events) {
@@ -756,8 +845,9 @@ function shot(g, hit, aim) {
         ev = { ...ev, zone: hit.zone === 'head' ? 'head' : 'body', point: [...aim.point], dir: [...aim.dir] };
       }
       events.push(ev);
-      if (ev.type === 'duelFoul' && applyDamage(s, ev.dmg, ev.id)) events.push({ type: 'playerHit', dmg: ev.dmg, by: ev.id });
+      if (ev.type === 'duelFoul' && applyDamage(s, ev.dmg, ev.id)) events.push({ type: 'playerHit', dmg: Math.round(s.lastHit), by: ev.id });
       if (ev.type === 'killed') {
+        if (ev.drop > 0 && events.some((x) => x.type === 'killed' && x !== ev)) ev = { ...ev, sure: true }; // two with one shot
         applyKill(s, ev, e.type);
         removeEnemy(s, ev.id);
       } else if (ev.type === 'innocentHit') {
@@ -780,8 +870,7 @@ function shot(g, hit, aim) {
         s.score = onPickup(s.score);
       }
       if (ev.type === 'find') {
-        s.finds = (s.finds || 0) + 1;
-        s.secretsDone = [...(s.secretsDone || []), ev.id];
+        if (!String(ev.id).startsWith('pickup-')) { s.finds = (s.finds || 0) + 1; s.secretsDone = [...(s.secretsDone || []), ev.id]; } // a pickup is not a find
         s.score = onHit(onPickup(s.score));
         if (ev.reward === 'oil') s.player = addOil(s.player, FIND_OIL);
         else if (ev.reward === 'ammo') { s.player = { ...s.player, buck: (s.player.buck || 0) + FIND_SHELLS, weapon: 'scattergun' }; events.push({ type: 'shells' }); }
@@ -803,15 +892,16 @@ function shot(g, hit, aim) {
     // claude: she is huge; the lantern reaches her wax 6 m beyond its radius
     const ctx = litContext(s);
     const lit = isLit(heartWorldPos(s.boss, h, playerPos(s)), { ...ctx, radius: ctx.radius > 0 ? ctx.radius + 6 : 0 });
-    const r = hitHeart(s.boss, hit.id, lit);
+    const wk = lit && s.weak ? hitWeak(s.weak, hit.id) : null;
+    const r = hitHeart(s.boss, hit.id, lit, !!(wk && wk.hit));
     s.boss = r.boss;
     s.score = onHit(s.score);
     // an open weak point takes double; the whole chain in order staggers her
     if (lit && s.weak) {
-      const w = hitWeak(s.weak, hit.id);
+      const w = wk;
       if (w.hit) {
         s.weak = w.weak;
-        const again = hitHeart(s.boss, hit.id, lit);
+        const again = hitHeart(s.boss, hit.id, lit, true);
         s.boss = again.boss;
         r.events.push(...again.events, ...w.events);
         if (w.events.some((x) => x.type === 'weakDone') && !s.boss.dying) {
@@ -825,6 +915,15 @@ function shot(g, hit, aim) {
       events.push(ev);
       if (ev.type === 'heartBroken') { s.score = onKill(s.score, s.t, 'boss'); s.hitstop = 0.15; }
     }
+    return { game: s, events };
+  }
+
+  if (hit.kind === 'pursuer') {
+    if (!s.pursuer) { s.score = onMiss(s.score); events.push({ type: 'miss' }); return { game: s, events }; }
+    const res = hitPursuer(s.pursuer, hit.zone === 'body' ? 'body' : Number(hit.zone));
+    s.pursuer = res.pursuer;
+    s.score = res.events.some((e) => e.type === 'pursuerHurt') ? onHit(s.score) : onMiss(s.score);
+    events.push(...res.events);
     return { game: s, events };
   }
 
@@ -855,11 +954,18 @@ function shot(g, hit, aim) {
     if (!res.events.length) { s.score = onMiss(s.score); events.push({ type: 'miss' }); return { game: s, events }; }
     s.pieces = s.pieces.map((x) => (x.id === hit.id ? res.event : x));
     for (const burst of res.events.filter((e) => e.type === 'barrelBurst')) { // P4b: a burst fuel barrel takes its barricade with it
-      s.pieces = s.pieces.map((x) => { const b = fuelBlast(x, burst.id); res.events.push(...b.events); return b.event; });
+      let blasted = false;
+      s.pieces = s.pieces.map((x) => { const b = fuelBlast(x, burst.id); if (b.events.length) blasted = true; res.events.push(...b.events); return b.event; });
+      if (blasted) { // everything within 3.5 m of the barrel dies: the ones climbing over the barricade
+        const doomed = s.enemies.filter((e) => e.alive && Math.hypot(e.pos[0] - burst.pos[0], e.pos[2] - burst.pos[2]) <= 3.5);
+        for (const e of doomed) { const k = { type: 'killed', id: e.id, headshot: false, pos: [...e.pos], drop: 0, blast: true }; applyKill(s, k, e.type); removeEnemy(s, e.id); res.events.push(k); }
+        res.events.push({ type: 'blast', count: doomed.length, pos: [...burst.pos] });
+      }
     }
     s.score = onHit(s.score);
     s.score = { ...s.score, score: s.score.score + PIECE_PTS };
     events.push(...res.events);
+    for (const ev of res.events) if (ev.type === 'setSuccess') perfectFall(s, ev, events);
     return { game: s, events };
   }
 

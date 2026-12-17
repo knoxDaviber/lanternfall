@@ -156,7 +156,7 @@ export function createStage(canvas) {
   const renderPass = new RenderPass(scene, camera);
   composer.addPass(renderPass);
 
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.9, 0.6, 0.75);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.8, 0.3, 0.8);
   let bloomScale = 1, maxRatio = MAX_PIXEL_RATIO;
   const bloomSize = bloom.setSize.bind(bloom);
   bloom.setSize = (w, h) => bloomSize(Math.round(w * bloomScale), Math.round(h * bloomScale));

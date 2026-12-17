@@ -45,6 +45,12 @@ export function updateEvent(event, dt, eye) {
   }
 
   if (event.state === 'live') {
+    if (event.kind === 'barricade') { // it never goes off by itself: after 12 s the fuel barrel pulses, after 20 s the player is told
+      const hint = [];
+      if (event.t < 12 && t >= 12) hint.push({ type: 'barrelPulse', fuel: event.fuel });
+      if (event.t < 20 && t >= 20) hint.push({ type: 'barrelHint', fuel: event.fuel });
+      return { event: { ...event, t }, events: hint };
+    }
     if (event.kind === 'falling') {
       const w = event.window;
       if (t >= w - EPS) {
@@ -93,7 +99,7 @@ export function shootEvent(event) {
   if (inPlay && event.kind === 'falling') {
     return {
       event: { ...event, state: 'done', t: 0 },
-      events: [{ type: 'setSuccess', kind: event.kind, id: event.id }],
+      events: [{ type: 'setSuccess', kind: event.kind, id: event.id, perfect: event.state === 'live' && event.t >= 0.8 * event.window - EPS, pos: copy(event.pos) }],
     };
   }
   if (inPlay && (event.kind === 'rope' || event.kind === 'lamp')) {
@@ -112,7 +118,7 @@ export function shootEvent(event) {
     const hp = event.hp - 1;
     const events = [{ type: 'plank', id: event.id, hp }];
     if (hp <= 0) {
-      events.push({ type: 'barricadeDown', id: event.id, by: 'planks' });
+      events.push({ type: 'barricadeDown', id: event.id, by: 'planks', pos: copy(event.pos) });
       return { event: { ...event, state: 'done', t: 0 }, events };
     }
     return { event: { ...event, hp }, events };
@@ -125,7 +131,7 @@ export function fuelBlast(event, burstId) {
   if (inPlay && event.kind === 'barricade' && event.fuel === burstId) {
     return {
       event: { ...event, state: 'done', t: 0 },
-      events: [{ type: 'barricadeDown', id: event.id, by: 'blast' }],
+      events: [{ type: 'barricadeDown', id: event.id, by: 'blast', pos: copy(event.pos) }],
     };
   }
   return { event, events: [] };

@@ -2,7 +2,12 @@
 import * as THREE from 'three';
 import * as G from './core/game.js';
 import { threats } from './core/threats.js';
-import { makeMoments, feedMoments } from './core/moments.js';
+import { grabCues } from './core/grabshow.js';
+import { createGrabShow } from './gfx/grabshow.js';
+import { createRunawayShow } from './gfx/runawayshow.js';
+import { createCongregation } from './gfx/congregation.js';
+import { createPursuerView } from './gfx/pursuerview.js';
+import { makeMoments, feedMoments, BEAT_SOUND } from './core/moments.js';
 import { compileChapter } from './core/levelgen.js';
 import { snapshot, restore, checkpointAt } from './core/checkpoint.js';
 import { BASE_FOV } from './core/framing.js';
@@ -228,7 +233,7 @@ function teardown() {
   if (!run) return;
   if (run.flashFigs) run.flashFigs.acts.dispose();
   for (const m of run.posts || []) scene.remove(m);
-  run.world.dispose(); run.props.dispose(); run.actors.dispose(); run.fx.dispose(); run.bossView.dispose(); run.setPieces.dispose(); killRing(run.ring);
+  run.world.dispose(); run.props.dispose(); run.actors.dispose(); run.fx.dispose(); run.bossView.dispose(); run.setPieces.dispose(); killRing(run.ring); run.grabShow?.dispose(); run.runawayShow?.dispose(); run.cong?.dispose(); run.pursuerView?.dispose();
   if (run.dawnLight) scene.remove(run.dawnLight);
   if (run.warm) run.warm.dispose();
   run = null;
@@ -249,11 +254,12 @@ function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.no
   teardown();
   const def = override || CHAPTERS[i];
   const level = compileChapter(def);
-  let game = G.makeGame(level, seed, oil, { hard, easy: !!settings.easy, lamps: loadLamps(save) });
+  let game = G.makeGame(level, seed, oil, { hard, easy: !!settings.easy, lamps: loadLamps(save), lesson: def.id === 'gate' && !hints.seen('drop') });
   if (atStop > 0) game = { ...game, rider: { u: Math.max(0, level.stops[atStop].u - 10 / game.rail.length), stopIndex: atStop, state: 'moving' } };
   const set = def.set;
   // F3: ambient colour, ambient, fog colour, fog density, the old near-black fog (a gutting lantern and a blackout pull back to it)
-  const LOOK = { town: [0x4a6a9a, 0.6, 0x24364c, 0.028, 0x0b1420], mine: [0x6a4a28, 0.35, 0x2a1d0f, 0.04, 0x0b0805], chapel: [0x7a6238, 0.5, 0x2e2216, 0.035, 0x0a0907], cavern: [0x2c4a50, 0.3, 0x14262b, 0.03, 0x05090a] }[set] || [0x3a4660, 0.06, 0x05070a, 0.045, 0x05070a];
+  const FLOODED = def.flooded ? [0x2a4a5a, 0.3, 0x16222a, 0.05, 0x05080a] : null;
+  const LOOK = FLOODED || { town: [0x4a6a9a, 0.6, 0x24364c, 0.028, 0x0b1420], mine: [0x6a4a28, 0.35, 0x2a1d0f, 0.04, 0x0b0805], chapel: [0x7a6238, 0.5, 0x2e2216, 0.035, 0x0a0907], cavern: [0x3a6068, 0.5, 0x22404a, 0.03, 0x05090a] }[set] || [0x3a4660, 0.06, 0x05070a, 0.045, 0x05070a];
   fogLook = { d: LOOK[3], c: new THREE.Color(LOOK[2]), old: new THREE.Color(LOOK[4]), k: -1, tmp: new THREE.Color() };
   stage.setFog(LOOK[3], LOOK[2]);
   if (sky) { scene.remove(sky); sky.geometry.dispose(); sky = null; }
@@ -264,7 +270,7 @@ function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.no
   const props = createProps(scene, level, set, world.occluders, houseSlots);
   scene.traverse((o) => { if (o.isMesh && !o.castShadow) o.receiveShadow = true; });
   moments = makeMoments(); slowLeft = 0;
-  run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), setPieces: createSetPieces(scene), ring: makeRing(), tells: {}, smoulderT: 0, look: null };
+  run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), setPieces: createSetPieces(scene), ring: makeRing(), grabShow: createGrabShow(scene, camera), runawayShow: createRunawayShow(scene), cong: createCongregation(scene, props, def.set), pursuerView: createPursuerView(scene), grabIds: new Set(), tells: {}, smoulderT: 0, look: null };
   if (!keepScreens) screens.hideAll?.();
   setPaused(false);
   if (atStop === 0 && !loading) showCard(def, i);
@@ -387,7 +393,7 @@ function creatureVoices(events, dt) {
 }
 let moments = makeMoments(), slowLeft = 0; // moments.js beats: a stamp each, rare slow motion of the sim step only
 function dispatch(events, dt = 0) {
-  { const m = feedMoments(moments, events, run.game.t); moments = m.state; for (const b of m.moments) { fb.moment(b.stamp); audio.play('m_' + b.kind); slowLeft = Math.max(slowLeft, b.slow); } }
+  { const m = feedMoments(moments, events, run.game.t); moments = m.state; for (const b of m.moments) { fb.moment(b.stamp); audio.play(BEAT_SOUND[b.kind] || 'm_' + b.kind); slowLeft = Math.max(slowLeft, b.slow); } }
   safe('voices', () => creatureVoices(events, dt));
   for (const ev of events) {
     run.actors.onEvent(ev, run.game);
@@ -397,14 +403,18 @@ function dispatch(events, dt = 0) {
     hud.onEvent(ev, run.game);
     hints.onEvent(ev);
     audio.play(ev.type, ev);
-    if (ev.type === 'find') fb.lore(ev.text, `Finds ${run.game.finds}/${run.game.findsTotal}`);
+    if (ev.type === 'find') fb.lore(ev.text, String(ev.id).startsWith('pickup-') ? '' : String(ev.id).startsWith('secret-') ? `Secret ${(run.game.secretsDone || []).length} of ${(run.game.level.secrets || []).length}` : `Finds ${run.game.finds}/${run.game.findsTotal}`);
     if (ev.type === 'stopGrade') fb.stamp(ev.grade);
+    if (ev.type === 'untouched') { fb.moment('UNTOUCHED'); audio.play('untouched'); }
+    if (ev.type === 'streakBroken') { audio.play('streakBroken'); fb.say(ev.lost > 1 ? ev.lost + ' wicks out' : 'The wick is out', '#ff9a7a', 1400); }
     if (ev.type === 'comboStep') uiRoot.querySelector('.lf-combo')?.animate([{ transform: 'scale(1.9) rotate(-6deg)' }, { transform: 'scale(1)' }], { duration: 380, easing: 'ease-out' });
     if (ev.type === 'comboBroken') fb.say('The count is broken', '#c9b49a', 800);
     if (ev.type === 'cue') fb.say({ rope: 'A load hangs on a fraying rope', barrel: 'Lamp oil. Burst it among them', lamp: 'A lamp on a chain. Shoot it down for light' }[ev.kind] ?? 'Above you! Shoot it', '#ffd08a', 1600);
     if (ev.type === 'spawn' && ev.id.startsWith?.('chase-') && !run.chaseSaid) { run.chaseSaid = true; fb.say('They are running alongside!', '#ffd08a', 1600); }
     if (ev.type === 'weakOpen') audio.play('cue');
     if (ev.type === 'weakDone') fb.say('She reels', '#ffd08a', 1200);
+    if (ev.type === 'blast' && ev.count > 0) { fb.moment('BLAST x' + ev.count); run.shake = 0.5; }
+    if (ev.type === 'barrelHint') fb.say('SHOOT THE BARREL', '#ffd08a', 2600);
     if (ev.type === 'barrelBurst') { audio.play('buckBoom'); run.shake = 0.3; }
     if (ev.type === 'duelStill') fb.say('One of them waits. Hold your fire until the bell', '#ffd08a', 2200);
     if (ev.type === 'duelBell') fb.say('Now!', '#ffd08a', 800);
@@ -412,10 +422,17 @@ function dispatch(events, dt = 0) {
     if (ev.type === 'escortStart') fb.say('They are after the lamplighter. See them across', '#ffd08a', 2400);
     if (ev.type === 'escortLost') fb.say('They took the lamplighter', '#ff9a7a', 1800);
     if (ev.type === 'escortSaved') fb.say('The lamplighter is through. Oil for your trouble', '#ffd08a', 1800);
+    if (ev.type === 'pursuerStart') fb.say('Something is coming up behind the cart. Shoot its eyes', '#ffd08a', 2600);
+    if (ev.type === 'pursuerDull') fb.say('Only an open eye hurts it', '#c9b49a', 900);
+    if (ev.type === 'pursuerBite') fb.say('It has the cart', '#ff9a7a', 1200);
     if (ev.type === 'grab') fb.say('It has hold of the cart! Shoot it, or flare (Q)', '#ffd08a', 2000);
+    for (const c of grabCues([ev], run.grabIds)) { audio.play(c.type); run.shake = Math.max(run.shake || 0, c.type === 'grabGulp' ? 0.25 : 0.35); if (c.type === 'grabGulp') fb.say('It drank your oil', '#ff9a7a', 1400); }
     if (ev.type === 'setFail' || ev.type === 'crush') run.shake = Math.max(run.shake || 0, 0.2);
+    if (ev.type === 'beamHit') { fb.blind('dark', 1000); fb.say('The beam took the lantern', '#ff9a7a', 1200); }
+    if (ev.type === 'rubble') { fb.blind(ev.side, ev.secs * 1000); fb.say('Rubble in your eyes', '#ff9a7a', 1200); }
     if (ev.type === 'beamWarn') fb.say('Duck!', '#ffd08a', 1100);
     if (ev.type === 'brazierLit') run.world.setBrazierLit(ev.id);
+    if (ev.type === 'ripple') run.world.ripple?.(ev.pos);
     if (ev.type === 'killed' && ev.pos) scorePop(ev, run.game);
     if (ev.type === 'shot' && ev.lever) { audio.play('buckBoom'); setTimeout(() => audio.play('leverCock'), 350); run.shake = Math.max(run.shake || 0, 0.1); }
     if (ev.type === 'shot' && ev.buck) { setTimeout(() => audio.play('shot'), 25); audio.play('buckBoom'); run.shake = Math.max(run.shake || 0, 0.12); }
@@ -469,6 +486,9 @@ function onChapterComplete() {
   if (i + 1 >= CHAPTERS.length) save.cleared = true;
   // save v2: best grade of every stop and longest run of kills, per chapter (v1 saves only lack the fields)
   save.v = 3;
+  { const sk = (save.skill ||= {})[key] || {}, st = run.game.streak || {}; // P7b: fewest hits, longest untouched run, the black seal
+    sk.hits = sk.hits === undefined ? (st.hits || 0) : Math.min(sk.hits, st.hits || 0); sk.streak = Math.max(sk.streak || 0, st.best || 0); save.skill[key] = sk;
+    if (!(st.hits > 0) && !contCount) (save.seals ||= {})[key] = true; }
   const order = 'SABCD', old = (save.grades ||= {})[key] || [];
   save.grades[key] = (run.game.grades || []).map((g, n) => (old[n] && order.indexOf(old[n]) < order.indexOf(g) ? old[n] : g));
   (save.combo ||= {})[key] = Math.max(save.combo[key] || 0, run.game.score.bestStreak || 0);
@@ -476,7 +496,7 @@ function onChapterComplete() {
   const last = i + 1 >= CHAPTERS.length;
   setTimeout(() => {
     setPaused(true);
-    const results = () => screens.showResults?.({ ...run.game, continues: contCount }, run.def, !last);
+    const results = () => screens.showResults?.({ ...run.game, continues: contCount, savedSkill: save.skill?.[key] }, run.def, !last);
     if (last && NOTICES.ending && screens.showNotice) screens.showNotice(NOTICES.ending, results, 'Read the ledger');
     else results();
   }, last ? 3500 : 1200);
@@ -649,8 +669,9 @@ function musicInput() {
   if (!g) return { screen: 'title' };
   const live = (g.enemies || []).filter((e) => e.alive && e.state !== 'waiting');
   const boss = !!g.boss?.alive;
+  const quiet = !boss && g.level.stops?.some((s, i) => s.posts && g.rider.stopIndex >= i); // the walk to the Wick-Mother: no music
   return {
-    screen: g.phase === 'dead' ? 'dead' : 'play', set: run.def.set, boss, enemies: live.length,
+    screen: g.phase === 'dead' ? 'dead' : 'play', set: quiet ? null : run.def.set, boss, enemies: live.length,
     duck: live.some((e) => e.state === 'inhale') || (boss && g.boss.state === 'windup' && g.boss.attack === 'sweep'),
   };
 }
@@ -671,7 +692,10 @@ function actionFeedback() {
   lastAmmo = p.ammo;
   fb.cover(down ? (p.ammo < PLAYER.maxAmmo ? 'In cover. Reloading' : 'In cover') : '');
   // the crosshair lights up when a shot would hit something
-  if (++aimTick % 8 === 0) { const h = pick(mouse.ndc, true).hit; fb.target(!!h && !down); }
+  if (++aimTick % 8 === 0) {
+    const h = pick(mouse.ndc, true).hit, friend = h?.kind === 'enemy' && run.game.enemies.some((e) => e.id === h.id && e.type === 'lamplighter');
+    fb.target(!!h && !down && !friend); fb.friend(friend);
+  }
 }
 
 // What the player can see: the camera's heading and half its horizontal field of view.
@@ -734,6 +758,10 @@ function tick(now) {
     safe('fx', () => run.fx.sync(g, dt));
     safe('boss', () => run.bossView.sync(g, dt));
     safe('pieces', () => run.setPieces.sync(g, dt));
+    safe('cong', () => run.cong?.update(g, dt, camera));
+    safe('runawayshow', () => run.runawayShow?.update(g, dt, run.fx));
+    safe('grabshow', () => run.grabShow?.update(g, dt, run.actors));
+    safe('pursuer', () => run.pursuerView?.sync(g, dt));
     safe('ring', () => { // real countdowns first; else the ring shows the grabber / duel / falling-sign windups (display only)
       if (!run.ring) return;
       let c = (g.counts || []).find((x) => x.state === 'active') || null;
@@ -767,7 +795,8 @@ function tick(now) {
     if (run.wasShut && g.player.breath === 0 && !run.outOfBreath) fb.say('You gasp. They hear you.', '#ff6a50', 1400);
     run.outOfBreath = run.wasShut && g.player.breath === 0;
     if (fogLook) { // F3: haze base; low oil and dark pull it back to near-black so a gutting lantern still closes the world
-      const k = Math.max(Math.min(1, Math.max(0, (35 - g.player.oil) / 35)), Math.min(1, (g.player.dark || 0) * 2));
+      const [d0, d1] = g.level.dark || [0, 0], base = d0 + (d1 - d0) * g.rider.u;
+      const k = Math.max(Math.min(1, Math.max(0, (35 - g.player.oil) / 35)), Math.min(1, Math.max(0, (g.player.dark || 0) - base) * 2)); // only darkness above the level's own
       if (Math.abs(k - fogLook.k) > 0.01) { fogLook.k = k; fogLook.tmp.copy(fogLook.c).lerp(fogLook.old, k); stage.setFog(fogLook.d * (1 + 0.6 * k), fogLook.tmp); if (sky) sky.visible = k < 0.5; }
     }
     if (sky) sky.position.copy(camera.position);

@@ -27,6 +27,7 @@
 // light exists from the start at intensity 0 (the light count never changes at runtime).
 // Hearts are glowing icosahedrons sunk ~60 % into crusted cavities on the chest. No flat discs,
 // no stick figure, no stray marker meshes anywhere in this file.
+import { bossLook } from '../core/bosslook.js';
 import * as THREE from 'three';
 import { heartWorldPos } from '../core/boss.js';
 import { attachBossMesh, bossMeshReady } from './bossmesh.js';
@@ -472,6 +473,10 @@ export function createBossView(scene) {
     face.position.set(0, -0.16, 0.30);
     face.scale.set(0.75, 2.1, 0.5);
     head.add(face);
+    // C4b: the calm face under the wax, shown from two broken hearts (the dark slot hides)
+    const calmFace = new THREE.Mesh(track(new THREE.SphereGeometry(0.24, 14, 10)), track(new THREE.MeshStandardMaterial({ color: 0xd8cdb8, roughness: 0.8, emissive: 0x3a2c1a })));
+    calmFace.position.set(0, -0.12, 0.27); calmFace.scale.set(0.8, 1.25, 0.45); calmFace.visible = false;
+    head.add(calmFace);
     // slack, too-long open mouth (pivots at the top so it drops open)
     const mouthPivot = new THREE.Group();
     mouthPivot.position.set(0, -0.38, 0.30);
@@ -697,6 +702,14 @@ export function createBossView(scene) {
       hearts.push({ id: 'h' + i, group: g, core, mat, ring, light, hit, flash: 0, pulse: 0 });
     }
 
+    // --- C4b: two wax plates over the three hearts; they slide apart while her chest is open ---
+    const plateMat = track(new THREE.MeshStandardMaterial({ color: 0x9a8a6a, roughness: 0.95, emissive: 0x1a0e04 }));
+    const plateGeo = track(new THREE.SphereGeometry(0.5, 14, 10)); plateGeo.scale(0.95, 1.5, 0.28); // a soft poured shield, not a box
+    const plates = [-1, 1].map((sx) => { const m = new THREE.Mesh(plateGeo, plateMat); m.position.set(sx * 0.46, 5.0, 0.9); body.add(m); return m; });
+    // wax running off the shoulders: pale drips that appear with the first and second broken heart
+    const runGeo = track(new THREE.ConeGeometry(0.16, 1.7, 6));
+    const runs = [-1, 1].map((sx) => { const m = new THREE.Mesh(runGeo, plateMat); m.rotation.x = Math.PI; m.position.set(sx * 1.35, 5.0, 0.55); m.visible = false; body.add(m); return m; });
+
     // --- phase-3 hunger mist --------------------------------------------------
     const mist = new THREE.Mesh(track(new THREE.SphereGeometry(MIST_RADIUS, 20, 14)), mistMat);
     mist.visible = false;
@@ -708,6 +721,7 @@ export function createBossView(scene) {
     scene.add(lamp);
 
     return {
+      plates, runs, calmFace, chest: 0,
       root, rim, rimRoot, body, head, eyes, mouthPivot, arms, armR, armL, candles, embers,
       hearts, heartGroup, mist, mistMat, lamp,
       disposables,
@@ -781,7 +795,7 @@ export function createBossView(scene) {
       }
       case 'heartHurt': {
         const h = v.hearts.find((x) => x.id === ev.id);
-        if (h) h.flash = 0.18;
+        if (h) h.flash = ev.open === false ? 0.07 : 0.18; // closed wax: a dull blink
         break;
       }
       case 'bossSnuff':
@@ -800,7 +814,7 @@ export function createBossView(scene) {
   function sync(game, dt) {
     const b = game.boss;
     if (!b) { if (v?.seen) teardown(); return; } // a warmed view waits for her
-    if (!v) { v = build(); for (const a of v.arms) resetArm(a); if (bossMeshReady()) v.mesh = attachBossMesh(v.root); }
+    if (!v) { v = build(); for (const a of v.arms) resetArm(a); if (bossMeshReady()) { v.mesh = attachBossMesh(v.root); for (const m of [...v.plates, ...v.runs]) v.root.add(m); v.calmFace.position.set(0, 7.0, 0.4); v.calmFace.scale.setScalar(1.25); v.root.add(v.calmFace); } } // the model hides what was built: the wax goes on top
     if (v.done) return;
 
     const pp = playerPos(game);
@@ -925,6 +939,19 @@ export function createBossView(scene) {
       e.sprite.material.opacity = 0.20 + 0.18 * (0.5 + 0.5 * Math.sin(v.t * 3.1 + e.phase));
     }
 
+    // ---- C4b: the three looks of the wax ----------------------------------
+    {
+      const look = bossLook(b.hearts || [], b.state === 'recover');
+      v.chest += (look.chest - v.chest) * Math.min(1, dt * 8);
+      v.plates.forEach((m, i) => {
+        const sx = i === 0 ? -1 : 1;
+        m.position.x = sx * (0.46 + 0.5 * v.chest);
+        m.scale.set(1, look.wax, 1); m.visible = look.wax > 0;
+      });
+      v.runs.forEach((m, i) => { m.visible = look.runs > i; });
+      v.calmFace.visible = look.face === 'calm';
+    }
+
     // ---- candle crown: unlit until phase 2, then one by one as she is hurt --
     let dmg = 0;
     for (let i = 0; i < v.hearts.length; i++) {
@@ -1013,7 +1040,7 @@ export function createBossView(scene) {
 
   // loading: build her and draw her once, so her rising does not stop to compile
   function warm(draw) {
-    if (!v) { v = build(); for (const a of v.arms) resetArm(a); if (bossMeshReady()) v.mesh = attachBossMesh(v.root); }
+    if (!v) { v = build(); for (const a of v.arms) resetArm(a); if (bossMeshReady()) { v.mesh = attachBossMesh(v.root); for (const m of [...v.plates, ...v.runs]) v.root.add(m); v.calmFace.position.set(0, 7.0, 0.4); v.calmFace.scale.setScalar(1.25); v.root.add(v.calmFace); } } // the model hides what was built: the wax goes on top
     draw([v.root, v.heartGroup, v.mist]);
     v.root.visible = v.heartGroup.visible = v.mist.visible = false;
     v.rim.intensity = 0;

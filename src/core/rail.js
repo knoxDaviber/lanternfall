@@ -208,8 +208,12 @@ export function releaseRider(rider) {
  * moving); w = smoothstep(clamp(1 - d/3, 0, 1)); result = lerp(pos + tangent*10, stop.lookAt, w).
  * With no stops left (or state 'done') it returns pos + tangent*10.
  */
-export function cameraLook(rider, rail) {
+export function cameraLook(rider, rail, back = false) {
   const { pos, tangent } = sampleRail(rail, rider.u);
+  if (back) { // the Pursuer: look at the track 10 m behind, 1.2 m up
+    const b = sampleRail(rail, Math.max(0, rider.u - 10 / rail.length)).pos;
+    return [b[0], b[1] + 1.2, b[2]];
+  }
   const ahead = add(pos, scale(tangent, AHEAD));
 
   const stops = rail.stops || [];

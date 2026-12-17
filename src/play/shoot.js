@@ -10,7 +10,7 @@ export function createShooter(ctx) {
   const raycaster = new THREE.Raycaster();
   raycaster.far = 80;
 
-  const pickTargets = () => [...ctx.run.world.occluders, ...ctx.run.actors.pickables(), ...ctx.run.fx.pickables(), ...ctx.run.bossView.pickables(), ...ctx.run.setPieces.pickables(), ...(ctx.run.ring ? [ctx.run.ring.ball] : [])];
+  const pickTargets = () => [...ctx.run.world.occluders, ...ctx.run.actors.pickables(), ...ctx.run.fx.pickables(), ...ctx.run.bossView.pickables(), ...ctx.run.setPieces.pickables(), ...(ctx.run.pursuerView?.pickables() ?? []), ...(ctx.run.ring ? [ctx.run.ring.ball] : [])];
 
   // What the player sees counts, not only the hit proxies: an enemy's visible meshes are shootable too
   // (playtest: whole Hollows shot without a hit). Proxies still decide the zone, so a ray through the

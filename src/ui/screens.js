@@ -119,6 +119,8 @@ export function rankFor(score, continues = 0) {
   return LETTERS[Math.min(LETTERS.length - 1, i + continues)]; // each continue costs one letter
 }
 
+import { rankWithHits, skillRows, sealed as sealedRun, deathLine } from '../core/results.js';
+
 /* --- factory ------------------------------------------------------------- */
 
 export function createScreens(root, handlers) {
@@ -345,7 +347,7 @@ export function createScreens(root, handlers) {
         } else {
           const value = best && best[chapter ? chapter.id : index];
           const cap = save.ranks && save.ranks[chapter ? chapter.id : index]; // C1: best rank, already capped by continues
-          bestCell.appendChild(el('span', null, value ? pad7(value) + '  ' + (cap || rankFor(value)) : '·'));
+          bestCell.appendChild(el('span', null, (value ? pad7(value) + '  ' + (cap || rankFor(value)) : '·') + (save.seals && save.seals[chapter ? chapter.id : index] ? '  \u25cf' : '')));
         }
         tr.appendChild(bestCell);
 
@@ -483,6 +485,7 @@ export function createScreens(root, handlers) {
       ledger.appendChild(ledgerRow('Accuracy', accuracyText(score)));
       ledger.appendChild(ledgerRow('Hollows put down', String(score.kills || 0)));
       page.appendChild(ledger);
+      page.appendChild(el('p', 'lf-scr-note', deathLine(game?.lastKiller?.by, game?.lastKiller?.type)));
 
       const nav = menu();
       nav.appendChild(link('Back to the last lit lamp', null, () => {
@@ -507,6 +510,12 @@ export function createScreens(root, handlers) {
       page.appendChild(el('div', 'lf-scr-rule'));
 
       const ledger = el('div', 'lf-scr-ledger');
+      for (const r of skillRows(game, game?.continues || 0, game?.savedSkill || {})) { // P7b: hits taken first and largest
+        const row = ledgerRow(r.label, r.value + (r.best !== null ? '   (best ' + r.best + ')' : ''));
+        if (r.big) row.style.cssText = 'font-size:1.6em;color:#ffd08a';
+        ledger.appendChild(row);
+      }
+      if (sealedRun(game)) ledger.appendChild(ledgerRow('Seal', 'Untouched \u25cf'));
       ledger.appendChild(ledgerRow('Score', pad7(score.score)));
       ledger.appendChild(ledgerRow('Accuracy', accuracyText(score)));
       ledger.appendChild(ledgerRow('Hollows put down', String(score.kills || 0)));
@@ -514,13 +523,19 @@ export function createScreens(root, handlers) {
       ledger.appendChild(ledgerRow('Best run without a miss', String(score.bestStreak || 0)));
       if (game && game.lampKept !== undefined && chapterDef?.id !== 'lamp') ledger.appendChild(ledgerRow('Lamps kept', game.lampKept ? 'Lit' : 'Out')); // E4: no text says what it is for
       if (game?.continues) ledger.appendChild(ledgerRow('Continues', String(game.continues)));
-      if (game?.findsTotal) ledger.appendChild(ledgerRow('Finds', `${game.finds}/${game.findsTotal}`));
+      const secs = game?.level?.secrets || [];
+      if (secs.length) { // P9: small lamps, lit = found; a missed one says only which ride
+        const done = game.secretsDone || [];
+        ledger.appendChild(ledgerRow('Secrets', secs.map((x) => (done.includes(x.id) ? '\u25cf' : '\u25cb')).join(' ')));
+        const rides = secs.map((x, i) => (done.includes(x.id) ? null : x.ride)).filter((r) => r != null);
+        if (rides.length) ledger.appendChild(ledgerRow('Missed', rides.map((r) => `on the way to stop ${r + 1}`).join(', ')));
+      } else if (game?.findsTotal) ledger.appendChild(ledgerRow('Finds', `${game.finds}/${game.findsTotal}`));
       if (game?.grades?.length) ledger.appendChild(ledgerRow('Stops', game.grades.join(' ')));
       page.appendChild(ledger);
 
       const rankWrap = el('div', 'lf-scr-rank-wrap');
       rankWrap.appendChild(el('span', 'lf-scr-rank-label', 'Rank'));
-      rankWrap.appendChild(el('span', 'lf-scr-rank', rankFor(score, game?.continues || 0)));
+      rankWrap.appendChild(el('span', 'lf-scr-rank', rankWithHits(rankFor(score, game?.continues || 0), game?.continues || 0, game?.streak?.hits || 0)));
       page.appendChild(rankWrap);
 
       if (!hasNext) {

@@ -83,7 +83,7 @@ export function createViewmodel(camera) {
   const matSteel = keep(std(COL.steel, { metalness: 0.8, roughness: 0.55 }));
   const matWood = keep(std(COL.wood, { roughness: 0.95 }));
   const matGlass = keep(new THREE.MeshStandardMaterial({
-    color: COL.glass, transparent: true, opacity: 0.15, roughness: 0.25,
+    color: 0x9a7040, transparent: true, opacity: 0.1, roughness: 0.25,
     metalness: 0.0, side: THREE.DoubleSide, depthWrite: false
   }));
   const matEmpty = keep(std(0x14161a, { metalness: 0.4, roughness: 0.9 }));
@@ -571,7 +571,7 @@ export function createViewmodel(camera) {
       model.rotation.y = Math.PI;            // barrel was -Y in Blender (+Z in glTF); camera looks down -Z
       model.position.set(0, -0.012, 0.03);
       model.scale.setScalar(0.92);
-      model.traverse((o) => { if (o.isMesh) { o.renderOrder = 10; o.frustumCulled = false; } });
+      model.traverse((o) => { if (o.isMesh) { o.renderOrder = 10; o.frustumCulled = false; o.castShadow = false; } });
       model.traverse((o) => { // the grip read as a flat orange block under the lantern: darker, with grain
         if (o.material?.name !== 'WOOD' || o.material.userData.worn) return;
         o.material.userData.worn = true;
@@ -601,8 +601,8 @@ export function createViewmodel(camera) {
   }
 
   // P4-9: Blender-built gloved hands (assets/src/view_hands.py) replace the primitive palms, fingers and forearms
-  const matSleeve = keep(applyBodyTex(std(0x2d2a28, { roughness: 1.0 }), 'cloth'));
-  const matLeather = keep(applyBodyTex(std(0x6e5640, { roughness: 0.7 }), 'leather')); // lighter than the old glove: it has to read against the dark gun
+  const matSleeve = keep(applyBodyTex(std(0x4a3b2e, { roughness: 1.0 }), 'cloth'));
+  const matLeather = keep(applyBodyTex(std(0x5a4332, { roughness: 1.0 }), 'leather')); // bare worn skin (Q2)
   const handModels = [];
   const fitHand = (file, holder, oldKids, pos, rot) => import('three/addons/loaders/GLTFLoader.js')
     .then(({ GLTFLoader }) => new GLTFLoader().loadAsync(file))
@@ -610,9 +610,10 @@ export function createViewmodel(camera) {
       const model = g.scene;
       model.position.set(...pos);
       if (rot) model.rotation.set(...rot);
+      if (file.includes('hand_l')) model.scale.setScalar(1.3); // small on screen: bigger so the fingers read
       model.traverse((o) => {
         if (!o.isMesh) return;
-        o.renderOrder = 10; o.frustumCulled = false;
+        o.renderOrder = 10; o.frustumCulled = false; o.castShadow = false;
         const n = o.material?.name;
         if (n === 'GLOVE') o.material = matLeather; else if (n === 'SLEEVE') o.material = matSleeve;
         else if (n === 'BRASS') o.material = matBrass;

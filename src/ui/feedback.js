@@ -11,6 +11,7 @@ export function classifyShot(events) {
   if (has('innocentHit')) return { kind: 'bad', text: 'A lamplighter! Do not shoot them' };
   if (has('passThrough')) return { kind: 'blocked', text: 'No effect. It can only be hurt in the light' };
   if (has('heartShielded')) return { kind: 'blocked', text: 'Shielded. It can only be hurt in the light' };
+  if (has('heartChip')) return { kind: 'blocked', text: 'Wax. Wait for her chest to open' };
   if (has('heartBroken')) return { kind: 'kill', text: 'Heart broken' };
   if (has('miss')) return { kind: 'miss' };
   const hurt = events.find((e) => e.type === 'hurt');
@@ -38,6 +39,9 @@ export function createFeedback(root) {
   const moment = make(layer, 'position:fixed;left:50%;top:16%;transform:translateX(-50%) rotate(-3deg);padding:0 .5em;white-space:nowrap;opacity:0;pointer-events:none;color:#c8452f;' +
     "border:4px double currentColor;font:calc(56px * var(--lf-ui,1))/1.3 'IM Fell English SC',serif;text-shadow:0 0 8px #000");
   const red = make(layer, full + 'opacity:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(150,20,12,.85))');
+  const dimmer = make(layer, full + 'opacity:0;background:#000');
+  const rubbleL = make(layer, 'position:fixed;left:0;top:0;width:34vw;height:100vh;opacity:0;pointer-events:none;background:linear-gradient(90deg,#16120e 55%,rgba(22,18,14,0))');
+  const rubbleR = make(layer, 'position:fixed;right:0;top:0;width:34vw;height:100vh;opacity:0;pointer-events:none;background:linear-gradient(270deg,#16120e 55%,rgba(22,18,14,0))');
   const arc = make(layer, 'position:fixed;left:50%;top:50%;width:46vmin;height:46vmin;margin:-23vmin 0 0 -23vmin;border-radius:50%;opacity:0;' +
     'border:6px solid transparent;border-top-color:#e0321e;pointer-events:none');
   const msg = make(layer, 'position:fixed;left:50%;top:62%;transform:translateX(-50%);white-space:nowrap;opacity:0;' +
@@ -49,8 +53,16 @@ export function createFeedback(root) {
   const note = make(layer, 'position:fixed;left:50%;top:calc(50% + 34px);transform:translateX(-50%);white-space:nowrap;opacity:0;' +
     "font:calc(21px * var(--lf-ui,1)) 'IM Fell English SC',serif;letter-spacing:.08em;text-shadow:0 0 6px #000,0 1px 2px #000");
 
+  // a Lamplighter under the crosshair: a crossed-out white ring and one word, for as long as the aim stays on him
+  const friend = make(layer, 'position:fixed;left:50%;top:calc(50% + 34px);transform:translateX(-50%);white-space:nowrap;opacity:0;color:#f4efe4;pointer-events:none;' +
+    "font:calc(21px * var(--lf-ui,1)) 'IM Fell English SC',serif;letter-spacing:.12em;text-shadow:0 0 6px #000,0 1px 2px #000");
+  friend.textContent = 'FRIEND';
+
   // These two ride on the crosshair, so they follow the aim.
   const cross = root.querySelector('.lf-cross');
+  const noRing = make(cross, 'position:absolute;inset:-12px;border-radius:50%;border:3px solid #f4efe4;opacity:0;pointer-events:none;zoom:var(--lf-ui,1);' +
+    'background:linear-gradient(135deg,transparent 46%,#f4efe4 46%,#f4efe4 54%,transparent 54%)');
+
   const mark = make(cross, 'position:absolute;inset:-9px;opacity:0;pointer-events:none;zoom:var(--lf-ui,1)');
   for (const r of [45, 135, 225, 315]) {
     make(mark, `position:absolute;left:50%;top:50%;width:3px;height:11px;margin:-5.5px 0 0 -1.5px;background:currentColor;transform:rotate(${r}deg) translateY(-15px)`);
@@ -113,6 +125,11 @@ export function createFeedback(root) {
     damageNumber(x, y, dmg, head) {
       if (opts.numbers !== 0) pop(x, y, head ? `Head ${dmg}` : String(dmg), tone(head ? 'head' : 'hit'));
     },
+    /** P7 missed moment: 'dark' = the view goes black for ms; 'left'/'right' = rubble over that third */
+    blind(kind, ms) {
+      const el = kind === 'left' ? rubbleL : kind === 'right' ? rubbleR : dimmer;
+      fade(el, [{ opacity: kind === 'dark' ? 0.92 : 1 }, { opacity: kind === 'dark' ? 0.92 : 1, offset: 0.7 }, { opacity: 0 }], ms);
+    },
     tone,
     note(text, kind) {
       note.textContent = text;
@@ -120,6 +137,7 @@ export function createFeedback(root) {
       fade(note, [{ opacity: 1 }, { opacity: 1, offset: 0.65 }, { opacity: 0 }], kind === 'miss' ? 450 : 1100);
     },
     target(on) { cross.classList.toggle('lf-cross--on', on); },
+    friend(on) { friend.style.opacity = on ? 1 : 0; noRing.style.opacity = on ? 1 : 0; },
     say(text, color = '#e8dfce', ms = 1100) {
       msg.textContent = text;
       msg.style.color = color;
@@ -167,6 +185,6 @@ export function createFeedback(root) {
         fade(arc, [{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], 900);
       }
     },
-    reset() { this.edges([]); this.reload(null); this.cover(''); this.target(false); },
+    reset() { this.edges([]); this.reload(null); this.cover(''); this.target(false); this.friend(false); },
   };
 }

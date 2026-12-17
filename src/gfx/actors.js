@@ -23,11 +23,12 @@ import { buildShade, animateShade } from './shade.js';
 import { buildLurker as buildCrawler, animateLurker } from './lurker.js';
 import { preloadSkinned, skinnedReady, buildSkinned, animateSkinned, hurtSkinned, joltSkinned, killSkinned, deathSkinned } from './hollow.js';
 import { smoothSpeed } from './gait.js';
+import { GREY_ALBEDO, FOREMAN_BLOOM } from './looks.js';
 
 // ---- palette (assets/STYLE.md) ----
 const C = {
   hollow: 0x4f5250, lurker: 0x4a4c4b, wailer: 0x55534e, // claude: cooler, darker so the warm lantern does not turn them beige
-  moth: 0xd9cfbf, ghost: 0xd8e4ff,
+  moth: GREY_ALBEDO, ghost: 0xd8e4ff,
   unlit: 0x151517,        // cold near-black: the "unlit" skin tone (never red)
   mouth: 0x0a0a0c,        // dark slot for the open jaw (not red)
   eye: 0xff2a1a, amber: 0xffae3b, ichor: 0x0b0606,
@@ -843,6 +844,9 @@ export function createActors(scene) {
     if (['grabber', 'duelist', 'sprinter', 'snuffer', 'moth'].includes(enemy.type)) { // judge 12-16: too dark against black; lift the albedo a little with a warm emissive
       b.group.traverse((o) => { if (o.isMesh && o.material && o.material.emissive && !o.userData.noLift) { o.material.emissive.set(0x6a4a34); o.material.emissiveIntensity = 0.5; } });
     }
+    if (enemy.type === 'moth' || enemy.type === 'grabber') { // F5: grey paint; textured models keep their map
+      b.group.traverse((o) => { if (o.isMesh && o.material && o.material.color && !o.material.map && !o.userData.noLift) o.material.color.setHex(GREY_ALBEDO); });
+    }
     b.group.scale.setScalar(b.scale);
     b.group.position.set(enemy.pos[0], enemy.pos[1], enemy.pos[2]);
     // claude: lantern throws their shadows; only the big parts cast (each caster costs 6 cube-face draws)
@@ -1003,7 +1007,7 @@ export function createActors(scene) {
       if (A.lamp) { // foreman: the lamp flickers, then goes out for good when it breaks
         const L = A.lamp, t = a.animT + a.phase;
         if (enemy.lampBroken) { L.light.intensity = 0; L.glow.visible = false; if (L.mat) { L.mat.color.setScalar(0.18); L.mat.emissiveIntensity = 0; } for (const m of a.eyeMats) m.color.copy(EYE).multiplyScalar(6); for (const e of a.eyes) e.scale.setScalar(1.4); }
-        else { const fl = 0.85 + Math.sin(t * 17) * 0.12 + Math.sin(t * 6.3) * 0.05; L.light.intensity = L.base * fl; L.glow.material.opacity = 0.6 * fl; }
+        else { const fl = 0.85 + Math.sin(t * 17) * 0.12 + Math.sin(t * 6.3) * 0.05; L.light.intensity = L.base * fl; L.glow.material.opacity = 0.6 * fl * FOREMAN_BLOOM; }
       }
       return;
     }
@@ -1170,6 +1174,12 @@ export function createActors(scene) {
       a.group.rotation.y = Math.atan2((ward ? ward.pos[0] : _pp.x) - enemy.pos[0], (ward ? ward.pos[2] : _pp.z) - enemy.pos[2]);
       if (a.anim && a.anim.kind === 'skinned') joltSkinned(a, shove);
       else if (j || a.tipped) { a.group.rotation.x = -(j && j.zone === 'head' ? 0.22 : 0.12) * shove; a.tipped = !!j; }
+      { // a Lurker on the roof hangs upside down, on a wall lies back to it; the body turns over 0.2 s
+        const cs = enemy.crawl && enemy.crawl.surface;
+        const want = cs === 'ceiling' ? Math.PI : cs === 'wall' ? -Math.PI / 2 : 0;
+        a.tilt = (a.tilt || 0) + (want - (a.tilt || 0)) * Math.min(1, dt / 0.2);
+        if (Math.abs(a.tilt) > 0.01) a.group.rotation.x += a.tilt; else a.tilt = 0;
+      }
     }
     // actors whose enemy vanished (no killed event) -> fade
     for (const [, a] of actors) {
@@ -1233,5 +1243,20 @@ export function createActors(scene) {
     actors.clear(); dying.clear();
   }
 
-  return { sync, onEvent, pickables, dispose };
+  // P4: while the Grabber holds the cart every other enemy is k times as bright (own cloned materials, restored at k=1)
+  function setDim(keepId, k) {
+    for (const [id, a] of actors) {
+      const f = id === keepId || a.dying ? 1 : k;
+      if (a.dimK === f || (a.dimK === undefined && f === 1)) continue;
+      a.dimK = f;
+      a.group.traverse((m) => {
+        if (!m.material || !m.isMesh) return;
+        if (!m.userData.dimMat) { m.userData.dimMat = m.material.clone ? m.material.clone() : m.material; m.userData.dimBase = m.userData.dimMat.color?.clone(); m.userData.origMat = m.material; }
+        const mat = f === 1 ? m.userData.origMat : m.userData.dimMat;
+        if (f !== 1 && mat.color && m.userData.dimBase) mat.color.copy(m.userData.dimBase).multiplyScalar(f);
+        m.material = mat;
+      });
+    }
+  }
+  return { sync, onEvent, pickables, dispose, setDim };
 }
