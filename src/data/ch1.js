@@ -77,6 +77,9 @@ export default {
         spawns: [
           { type: 'hollow', at: [-2, 0, 22], delay: 0, count: 3, stagger: 2.5, spread: [2.5, 0, 0] },
         ],
+        alt: { spawns: [
+          { type: 'hollow', at: [2, 0, 24], delay: 1, count: 3, stagger: 2.2, spread: [-2.5, 0, 0] },
+        ] },
       },
     },
 
@@ -119,6 +122,10 @@ export default {
           { type: 'lurker', at: [-4, 3.2, 6], delay: 0, count: 1 },
           { type: 'lurker', at: [4.5, 3.8, 8.5], delay: 1.5, count: 1 },
         ],
+        alt: { spawns: [
+          { type: 'lurker', at: [4, 4, 7], delay: 0.5, count: 1 },
+          { type: 'lurker', at: [-4.5, 3, 9.5], delay: 2.5, count: 1 },
+        ] },
       },
     },
 
@@ -194,6 +201,10 @@ export default {
           { type: 'hollow', at: [0, 0, 18], delay: 0, count: 5, stagger: 1.2, spread: [4, 0, 0] },
           { type: 'wailer', at: [-7, 2, 26], delay: 6 },
         ],
+        alt: { spawns: [
+          { type: 'hollow', at: [0, 0, 20], delay: 1, count: 5, stagger: 1, spread: [-4, 0, 0] },
+          { type: 'wailer', at: [7, 2, 28], delay: 7 },
+        ] },
       },
     },
 
@@ -222,6 +233,9 @@ export default {
         spawns: [
           { type: 'hollow', at: [0, 0, 34], delay: 0, count: 1 },
         ],
+        alt: { spawns: [
+          { type: 'hollow', at: [-3, 0, 30], delay: 2, count: 1 },
+        ] },
       },
     },
 

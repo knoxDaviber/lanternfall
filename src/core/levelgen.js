@@ -304,7 +304,7 @@ export function withFlank(spawns, n, index, clock) {
   return [...spawns, { type: 'hollow', door: side, at: [0, 0, 6 + (index % 3) * 2], delay: Math.max(2, (clock || 30) * 0.3), count: n, stagger: 1.4 }];
 }
 
-export function compileChapter(def) {
+export function compileChapter(def, { variant = 0 } = {}) {
   if (!def || typeof def !== 'object') {
     throw new Error('compileChapter: def must be an object');
   }
@@ -325,7 +325,12 @@ export function compileChapter(def) {
   let lastU = -1;
   for (const sp of stopPoints) {
     const frame = frameAt(points, sp.index);
-    const sdef = sp.def || {};
+    let sdef = sp.def || {};
+    if (sdef.alt) {
+      const n = stops.length;
+      if (sdef.lesson || sdef.scare || sdef.boss || sp === stopPoints[stopPoints.length - 1]) throw new Error(`compileChapter: stop ${n} of ${def.id} may not carry alt (lesson, scare, boss or last stop)`);
+      if (n < 32 && ((variant >>> n) & 1)) sdef = { ...sdef, spawns: sdef.alt.spawns };
+    }
 
     let u = total > EPS ? cum[sp.index] / total : 0;
     if (u <= lastU) u = lastU + U_NUDGE; // keep u strictly ascending

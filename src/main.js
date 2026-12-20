@@ -1,6 +1,7 @@
 // Boot, fixed-step loop, chapter loading and event wiring. Input, picking and camera are in play/.
 import * as THREE from 'three';
 import * as G from './core/game.js';
+import { mulberry32 } from './core/rng.js';
 import { threats } from './core/threats.js';
 import { grabCues } from './core/grabshow.js';
 import { createGrabShow } from './gfx/grabshow.js';
@@ -257,10 +258,18 @@ function makeSky(scene) {
   m.renderOrder = -10; m.frustumCulled = false; scene.add(m);
   return m;
 }
+let runVariant = { i: null, v: 0 }; // A1: the set-up of this run's stops; a continue keeps it
+function pickVariant(i, def, atStop, seed) {
+  if (atStop > 0 && runVariant.i === i) return runVariant.v;
+  const key = (hard ? 'hard:' : '') + def.id;
+  return save.best[key] === undefined ? 0 : (mulberry32(seed ^ 0x5bd1e995)() * 4294967296) >>> 0;
+}
 function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.now() & 0xffff) + i, keepScreens = false) {
   teardown();
   const def = override || CHAPTERS[i];
-  const level = compileChapter(def);
+  const variant = i >= 0 ? pickVariant(i, def, atStop, seed) : 0;
+  runVariant = { i, v: variant };
+  const level = compileChapter(def, { variant });
   let game = G.makeGame(level, seed, oil, { hard, easy: !!settings.easy, lamps: loadLamps(save), lesson: def.id === 'gate' && !hints.seen('drop') });
   if (atStop > 0) game = { ...game, rider: { u: Math.max(0, level.stops[atStop].u - 10 / game.rail.length), stopIndex: atStop, state: 'moving' } };
   const set = def.set;

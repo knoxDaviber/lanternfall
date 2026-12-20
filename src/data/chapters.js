@@ -175,3 +175,25 @@ const SECRETS = {
   ],
 };
 for (const ch of CHAPTERS) ch.secrets = SECRETS[ch.id];
+
+// A2: replay set-ups for chapters 2 to 5. The alt of a stop is its finished spawn list mirrored left to right with every
+// delay 1.5 s later: same types and counts, other side, other timing. Chapter 1 carries its alts in ch1.js.
+function mirrorAlt(ch, picks) {
+  const stops = ch.track.filter((t) => t.stop).map((t) => t.stop);
+  for (const n of picks) {
+    const st = stops[n];
+    st.alt = {
+      spawns: st.spawns.map((s) => ({
+        ...s,
+        at: [-s.at[0], s.at[1], s.at[2]],
+        ...(s.spread ? { spread: [-s.spread[0], s.spread[1], s.spread[2]] } : {}),
+        ...(s.path ? { path: s.path.map((p) => [-p[0], p[1], p[2]]) } : {}),
+        delay: (s.delay || 0) + 1.5,
+      })),
+    };
+  }
+}
+mirrorAlt(ch2, [1, 5, 9, 10]);
+mirrorAlt(ch3, [0, 4, 7, 9]);
+mirrorAlt(galleries, [0, 2, 6, 9]);
+mirrorAlt(ch4, [1, 2, 3, 4]);
