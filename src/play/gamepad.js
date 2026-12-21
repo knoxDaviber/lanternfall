@@ -1,5 +1,5 @@
-// Gamepad: pure mapping from a standard-layout pad to aim, fire, duck, flare, swap and pause, plus "prompts follow the last device".
-// RT fires, LT ducks, X flares, Y swaps weapon, Start pauses, right stick aims (power-2 curve, slower on a target).
+// Gamepad: pure mapping from a standard-layout pad to aim, fire, duck, flare and pause, plus "prompts follow the last device".
+// RT fires, LT ducks, X flares, Start pauses, right stick aims (power-2 curve, slower on a target).
 export const DEAD = 0.15, SLOW = 0.45, NEAR_DEG = 4, SPEED = 1.1; // SPEED: screen heights per second at full deflection
 
 /** Stick axis to -1..1: dead zone removed, then squared so small pushes are fine and the edge is fast. */
@@ -20,21 +20,21 @@ export function nearTarget(origin, dir, targets, deg = NEAR_DEG) {
   return false;
 }
 
-export const makePadState = () => ({ fire: false, flare: false, swap: false, start: false });
+export const makePadState = () => ({ fire: false, flare: false, start: false, a: false });
 
 /** One frame. pad: {axes, buttons[{pressed}]} (standard mapping). Returns the next state and what the pad asks for now.
- *  dx, dy are screen pixels to move the aim by; fire/flare/swap/pause fire once per press; duck is held. */
+ *  dx, dy are screen pixels to move the aim by; fire/flare/pause fire once per press; duck is held. */
 export function padStep(state, pad, dt, o = {}) {
   const h = o.height || 720, slow = o.near ? SLOW : 1;
   const b = (i) => !!pad?.buttons?.[i]?.pressed, ax = (i) => pad?.axes?.[i] || 0;
-  const now = { fire: b(7), flare: b(2), swap: b(3), start: b(9) };
+  const now = { fire: b(7), flare: b(2), start: b(9), a: b(0) };
   const x = curve(ax(2)), y = curve(ax(3));
   return {
     state: now,
     dx: x * SPEED * h * slow * dt, dy: y * SPEED * h * slow * dt,
-    fire: now.fire && !state.fire, flare: now.flare && !state.flare, swap: now.swap && !state.swap, pause: now.start && !state.start,
+    fire: now.fire && !state.fire, flare: now.flare && !state.flare, pause: now.start && !state.start, confirm: now.a && !state.a,
     duck: b(6),
-    active: !!pad && (x !== 0 || y !== 0 || b(6) || now.fire || now.flare || now.swap || now.start),
+    active: !!pad && (x !== 0 || y !== 0 || b(6) || now.fire || now.flare || now.start || now.a),
   };
 }
 
@@ -61,11 +61,11 @@ export function createGamepad(ctx) {
     st = r.state;
     if (r.active) noteDevice('pad');
     if (r.pause) ctx.pause();
+    if (r.confirm) ctx.confirm?.(); // B2: menus are paused, so before the pause check
     if (ctx.paused()) { ctx.input.duckPad = false; return; }
     if (r.dx || r.dy) ctx.moveAim(r.dx, r.dy);
     ctx.input.duckPad = r.duck;
     if (r.fire) ctx.fire();
     if (r.flare) ctx.flare();
-    if (r.swap) ctx.swap();
   };
 }

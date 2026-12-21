@@ -721,7 +721,11 @@ export function createAudio() {
     lit: () => { noiseBurst({ dur: 0.25, a: 0.02, type: 'bandpass', freq: 500, freqTo: 1400, q: 1, gain: 0.2 }); },
     dispel: () => { noiseBurst({ dur: 0.3, a: 0.01, type: 'highpass', freq: 1200, freqTo: 400, q: 1, gain: 0.2 }); },
     snuffEnd: () => { blip(200, 400, 0.2, 0.3); },
-    leverFound: () => { click(2400, 0.4, 0, 12); },
+    gunTaken: () => { click(900, 0.7, 0, 5); blip(150, 70, 0.5, 0.18); click(1700, 0.65, 0.16, 6); blip(220, 110, 0.35, 0.14, 'square', 0.16); },
+    gunEmpty: () => { click(700, 0.5, 0, 4); noiseBurst({ t0: ctx.currentTime + 0.18, dur: 0.16, a: 0.001, type: 'bandpass', freq: 800, freqTo: 250, q: 2, gain: 0.45 }); },
+    crate: () => { noiseBurst({ t0: ctx.currentTime, dur: 0.14, a: 0.001, type: 'lowpass', freq: 1800, freqTo: 250, q: 1, gain: 0.55 }); },
+    cleanWork: () => { click(1800, 0.4); click(2400, 0.4, 0.12); },
+    crawlDust: () => { noiseBurst({ dur: 0.18, a: 0.01, type: 'bandpass', freq: 1400, freqTo: 800, q: 2, gain: 0.12 }); }, // the scrape of it on the roof
     crawlTell: () => { noiseBurst({ dur: 0.3, a: 0.05, type: 'bandpass', freq: 300, freqTo: 700, q: 3, gain: 0.25 }); },
     spitSplash: () => { noiseBurst({ dur: 0.12, a: 0.002, type: 'bandpass', freq: 1000, freqTo: 400, q: 2, gain: 0.25 }); },
     untouched: () => { blip(220, 218, 0.9, 0.4, 'sine'); blip(110, 109, 1.2, 0.35, 'sine', 0.05); },

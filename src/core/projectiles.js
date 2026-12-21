@@ -12,7 +12,7 @@ const SPIT_HIT_DIST = 0.8;
 /** A glob that misses everything expires after this many seconds. */
 const SPIT_LIFE = 6;
 /** Oil drops bob for 4 s then fade. */
-const DROP_LIFE = 4;
+export const DROP_LIFE = 4;
 /** Drop bob: 0.15 m amplitude at 4 rad/s. */
 const DROP_BOB_AMP = 0.15;
 const DROP_BOB_FREQ = 4;
@@ -73,8 +73,8 @@ export function updateProjectiles(list, dt, playerPos, exposed) {
       }
     } else {
       const base = n.base != null ? n.base : p.pos[1];
-      n.pos = [n.pos[0], base + DROP_BOB_AMP * Math.sin(n.t * DROP_BOB_FREQ), n.pos[2]];
-      if (n.item !== 'find' && n.t >= DROP_LIFE) { // finds wait for as long as the stop does
+      if (!n.crate) n.pos = [n.pos[0], base + DROP_BOB_AMP * Math.sin(n.t * DROP_BOB_FREQ), n.pos[2]]; // a crate stands
+      if (n.item !== 'find' && !n.crate && n.t >= DROP_LIFE) { // finds wait for as long as the stop does
         n.alive = false;
         events.push({ type: 'dropFaded', id: n.id });
       }
@@ -104,7 +104,7 @@ export function shootProjectile(list, id) {
   const p = src[idx];
   const events = p.kind === 'drop'
     ? [p.item === 'find' ? { type: 'find', id: p.id, reward: p.find.kind, text: p.find.text }
-      : p.item === 'shells' ? { type: 'shells', id: p.id, amount: 8 } : { type: 'oil', id: p.id, amount: p.size || 0 }]
+      : p.item === 'crate' ? { type: 'crate', id: p.id, gun: p.crate } : { type: 'oil', id: p.id, amount: p.size || 0 }]
     : [{ type: 'spitShot', id: p.id }];
 
   const out = src.filter((_, i) => i !== idx);

@@ -21,7 +21,7 @@ import { applyBodyTex } from './bodytex.js';
 import { playerPos } from '../core/game.js';
 import { buildShade, animateShade } from './shade.js';
 import { buildLurker as buildCrawler, animateLurker } from './lurker.js';
-import { preloadSkinned, skinnedReady, buildSkinned, animateSkinned, hurtSkinned, joltSkinned, killSkinned, deathSkinned } from './hollow.js';
+import { preloadSkinned, skinnedReady, buildSkinned, animateSkinned, lamplighterLook, hurtSkinned, joltSkinned, killSkinned, deathSkinned } from './hollow.js';
 import { smoothSpeed } from './gait.js';
 import { GREY_ALBEDO, FOREMAN_BLOOM } from './looks.js';
 
@@ -1004,6 +1004,7 @@ export function createActors(scene) {
     const A = a.anim;
     if (A.kind === 'skinned') {
       animateSkinned(a, enemy, dt);
+      if (a.type === 'lamplighter') { lamplighterLook(a, enemy, dt); return; }
       if (A.lamp) { // foreman: the lamp flickers, then goes out for good when it breaks
         const L = A.lamp, t = a.animT + a.phase;
         if (enemy.lampBroken) { L.light.intensity = 0; L.glow.visible = false; if (L.mat) { L.mat.color.setScalar(0.18); L.mat.emissiveIntensity = 0; } for (const m of a.eyeMats) m.color.copy(EYE).multiplyScalar(6); for (const e of a.eyes) e.scale.setScalar(1.4); }
@@ -1171,14 +1172,18 @@ export function createActors(scene) {
       a.group.position.set(enemy.pos[0] + (j ? j.x * 0.22 * shove : 0), enemy.pos[1] - (j ? 0.05 * shove : 0), enemy.pos[2] + (j ? j.z * 0.22 * shove : 0));
       a.group.rotation.order = 'YXZ'; // so x tips it in its own frame
       const ward = enemy.def?.prey && game.enemies.find((x) => x.def?.escort); // hunting him: face him
-      a.group.rotation.y = Math.atan2((ward ? ward.pos[0] : _pp.x) - enemy.pos[0], (ward ? ward.pos[2] : _pp.z) - enemy.pos[2]);
+      a.group.rotation.y = Math.atan2((ward ? ward.pos[0] : _pp.x) - enemy.pos[0], (ward ? ward.pos[2] : _pp.z) - enemy.pos[2]) + (enemy.state === 'leaving' ? Math.PI : 0); // B9: he walks on, his back to the cart
+      a.group.rotation.x = 0; // reset for every body: the tilt and the lean below are added each frame
       if (a.anim && a.anim.kind === 'skinned') joltSkinned(a, shove);
       else if (j || a.tipped) { a.group.rotation.x = -(j && j.zone === 'head' ? 0.22 : 0.12) * shove; a.tipped = !!j; }
       { // a Lurker on the roof hangs upside down, on a wall lies back to it; the body turns over 0.2 s
         const cs = enemy.crawl && enemy.crawl.surface;
         const want = cs === 'ceiling' ? Math.PI : cs === 'wall' ? -Math.PI / 2 : 0;
+        const onRoof = cs === 'ceiling' || cs === 'wall'; // B5: a pale wet back the lantern can pick out
+        if (onRoof || a.pale) { a.pale = onRoof; a.group.traverse((o) => { const m = o.material; if (!m?.emissive) return; m.emissive.setHex(onRoof ? 0x8aa6a0 : 0x000000); m.emissiveIntensity = onRoof ? 0.3 : 0; }); } // every frame: updateLit writes them too
         a.tilt = (a.tilt || 0) + (want - (a.tilt || 0)) * Math.min(1, dt / 0.2);
         if (Math.abs(a.tilt) > 0.01) a.group.rotation.x += a.tilt; else a.tilt = 0;
+        if (enemy.state === 'windup' && ['hollow', 'shade', 'foreman'].includes(a.type)) a.group.rotation.x += 0.24 * (enemy.windup || 0); // B5: it leans over the cart to strike
       }
     }
     // actors whose enemy vanished (no killed event) -> fade

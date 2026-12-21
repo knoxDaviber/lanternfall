@@ -14,8 +14,8 @@ export const FINDS = {
 
 // P9: pickups are plain and always at a stop in easy reach: nobody may miss a weapon or the oil the balance counts on. Not secrets, not counted as finds.
 export const PICKUPS = {
-  mouth: [{ stop: 4, pos: [1.6, 0.5, 11], kind: 'ammo', text: 'Manager. No man goes down until the Lamp is lit.' }],
-  galleries: [{ stop: 5, pos: [1.9, 0.6, 8], kind: 'lever', text: 'Someone chalked the wall and the chalk is still wet.' }],
+  mouth: [{ stop: 4, pos: [0.7, 0.35, 6], kind: 'ammo', text: 'Manager. No man goes down until the Lamp is lit.' }],
+  galleries: [{ stop: 6, pos: [0.1, 0.35, 6], kind: 'lever', text: 'Someone chalked the wall and the chalk is still wet.' }],
   lamp: [
     { stop: 3, pos: [-2.2, 0.8, 12], kind: 'oil', text: 'Bring oil. Nobody brought enough.' },
     { stop: 7, pos: [2.0, 0.8, 8], kind: 'oil', text: 'The wick was cut and the oil was drawn off.' },

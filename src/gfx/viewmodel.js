@@ -556,8 +556,19 @@ export function createViewmodel(camera) {
   const longGun = (kind) => { const g = buildLongGun(kind, { glove: matGlove, steel: matSteel, wood: matWood, sleeve: matGlove }); g.visible = false; g.traverse((o) => { if (o.isMesh) keep(o.geometry); }); gun.add(g); return g; }; // F5: hands.js
   const longs = { scattergun: longGun('scattergun'), lever: longGun('lever') };
   const revParts = []; let shownWeapon = 'revolver';
+  let thrown = null; // B3: the empty gun drops out of the hand
+  function toss(dt) {
+    if (!thrown) return;
+    thrown.t += dt;
+    thrown.g.position.y -= dt * thrown.t * 1.6; thrown.g.position.x -= dt * 0.55; thrown.g.rotation.z += dt * 4; // across the view, spinning
+    if (thrown.t > 0.6) { gun.remove(thrown.g); thrown = null; }
+  }
   function showWeapon(w) {
-    if (w === shownWeapon) return; shownWeapon = w;
+    if (w === shownWeapon) return;
+    if (w === 'revolver' && longs[shownWeapon] && !thrown) {
+      const g = longs[shownWeapon].clone(); g.visible = true; gun.add(g); thrown = { g, t: 0 };
+    }
+    shownWeapon = w;
     if (!revParts.length) { const keepParts = new Set([handR, forearmR, flash, flashLight, longs.scattergun, longs.lever]); for (const c of gun.children) if (!keepParts.has(c)) revParts.push(c); }
     const parts = modelRoot ? [modelRoot] : revParts;
     for (const c of revParts) c.visible = false;
@@ -597,6 +608,7 @@ export function createViewmodel(camera) {
   function updateWithModel(dt, game, ndc) {
     baseUpdate(dt, game, ndc);
     showWeapon(game?.player?.weapon || 'revolver');
+    toss(dt);
     if (modelCyl) modelCyl.rotation.z = drum.rotation.y; // Blender Y (cylinder axis) becomes glTF Z
   }
 

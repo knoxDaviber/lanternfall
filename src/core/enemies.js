@@ -5,13 +5,17 @@
 // Every function returns NEW objects; inputs are never mutated.
 
 import { add, sub, scale, norm, len, dist } from './vec.js';
-import { makeCrawl, updateCrawl } from './crawl.js';
+import { CRAWL, makeCrawl, updateCrawl } from './crawl.js';
+import { SLOTS, STRIKE, strikeSpot } from './strike.js';
 import { updateDuel, hitDuel } from './quickdraw.js';
 import { updateSprinter, hitSprinter } from './sprinter.js';
 import { updateSnuffer, hitSnuffer } from './snuffer.js';
+import { updateGiven, atGiftSpot, lampAt, skirt } from './lamplighter.js';
 
 /** Time a non-lethal hit staggers an enemy for (spec: 0.3 s). */
 const STAGGER_TIME = 0.3;
+/** B6: Hollows run in: `far` m/s beyond FAR_M, `mid` from there to the lantern's glow (GLOW_M), `lit` inside it. */
+export const HOLLOW_RUN = { far: 5, mid: 3.2, lit: 2.0, farM: 12, glowM: 6, weave: 1.1, weaveFrom: 4.5 };
 /** Moths fly at 3 m/s and hit at 0.5 m (spec). */
 const MOTH_SPEED = 3.0;
 const MOTH_HIT_DIST = 0.5;
@@ -24,6 +28,7 @@ const BURN_PUSH = 2.0;
 const UNSEEN_WINDUP = 1.5;
 /** P4: melee enemies start a wind-up only inside the picture, at most MAX_FRONT at once; the rest wait WAIT_DIST out. Active when the world carries `slots`. */
 const MELEE = new Set(['hollow', 'lurker', 'shade', 'foreman']);
+// B5: with `strike` in the world ({view, eye}) they walk to one of three slots in the free part of the picture (core/strike.js)
 const MAX_FRONT = 3;
 const WAIT_DIST = 3.5;
 export const isBusy = (e) => MELEE.has(e.type) && e.alive !== false && (e.state === 'windup' || e.state === 'recover');
@@ -78,6 +83,20 @@ function speedMul(lit, guttering) {
   return guttering ? 1.5 : 1.0;
 }
 
+function hollowSpeed(n, playerPos, guttering) {
+  const d = groundDist(n.pos, playerPos);
+  if (d > HOLLOW_RUN.farM) return HOLLOW_RUN.far;
+  if (n.lit && d <= HOLLOW_RUN.glowM) return HOLLOW_RUN.lit;
+  return guttering ? HOLLOW_RUN.mid * 1.25 : HOLLOW_RUN.mid;
+}
+
+/** A point beside the player, swinging left and right: heading for it makes the walk zigzag. */
+function weave(n, playerPos, t) {
+  const side = lateral(norm([playerPos[0] - n.pos[0], 0, playerPos[2] - n.pos[2]]));
+  const off = HOLLOW_RUN.weave * Math.min(3, groundDist(n.pos, playerPos) / 4) * Math.sin(t * 3.2 + idPhase(n.id));
+  return add(playerPos, scale(side, off));
+}
+
 /** Horizontal (x/z) distance between two points. */
 function groundDist(a, b) {
   const dx = a[0] - b[0];
@@ -125,7 +144,7 @@ const hashId = (id) => { let h = 7; for (const ch of String(id)) h = (h * 31 + c
 
 /** A lurker with a `crawl` starts on the roof (core/crawl.js); the crawl keeps its height above the floor. */
 function crawlStep(e, dt, w) {
-  const r = updateCrawl(e.crawl, dt, { target: w.playerPos, ceilingY: w.crawlH });
+  const r = updateCrawl(e.crawl, dt, { target: w.playerPos, ceilingY: w.crawlH, maxAge: w.slots ? CRAWL.maxAge : Infinity });
   let c = r.crawl;
   if (w.roofPull && c.surface === 'ceiling') { const q = w.roofPull(c.pos[0], c.pos[2]); c = { ...c, pos: [q[0], c.pos[1], q[1]] }; }
   const gy = w.floorAt ? w.floorAt(c.pos[0], c.pos[2]) : 0;
@@ -157,7 +176,7 @@ export function spawnEnemy(id, type, def) {
       delay: def && typeof def.delay === 'number' ? def.delay : 0,
       groundY: def && typeof def.groundY === 'number' ? def.groundY : null, // claude: floor height at the stop
       // quickdraw / escort flags (quickdraw.js, escort.js)
-      safe: !!def?.safe, tell: def?.tell, escort: !!def?.escort, prey: !!def?.prey,
+      safe: !!def?.safe, tell: def?.tell, escort: !!def?.escort, prey: !!def?.prey, crate: def?.crate,
     },
     alive: true,
     lit: false,
@@ -184,6 +203,7 @@ export function updateEnemy(e, dt, world) {
   }
   if (e.type === 'sprinter') return updateSprinter(e, dt, world || {});
   if (e.type === 'snuffer') return updateSnuffer(e, dt, world || {});
+  if (e.type === 'lamplighter' && ['gift', 'leaving', 'snuffed'].includes(e.state)) return updateGiven(e, dt, world?.playerPos || [0, 0, 0]);
   if (e.type === 'duelist') {
     const r = updateDuel(e, dt, world || {});
     return { enemy: { ...r.enemy, lit: !!world?.isLit?.(r.enemy.pos) }, events: r.events };
@@ -219,19 +239,43 @@ export function updateEnemy(e, dt, world) {
     case 'approach': {
       const goal = e.def?.path?.[n.wp || 0]; // still on the way in
       const far = !goal && n.type !== 'sprinter' && groundDist(n.pos, playerPos) > 14 ? 1.6 : 1; // P5: no long walks in the dark
-      const speed = far * (def.speed || 0) * (n.type === 'foreman' ? (n.lampBroken ? 2.4 : 0.8) : n.type === 'shade' ? (n.lit ? 0 : (guttering ? 1.4 : 1)) : speedMul(n.lit, guttering));
+      const runner = n.type === 'hollow' && !e.def?.prey;
+      const speed = runner ? hollowSpeed(n, playerPos, guttering) : far * (def.speed || 0) * (n.type === 'foreman' ? (n.lampBroken ? 2.4 : 0.8) : n.type === 'shade' ? (n.lit ? 0 : (guttering ? 1.4 : 1)) : speedMul(n.lit, guttering));
       let to0 = goal || playerPos;
-      if (!goal && w.slots && MELEE.has(n.type) && d0(n, playerPos) <= (def.reach || 1.6) + 0.3 && !w.inFront(n.pos)) to0 = [playerPos[0] + w.front[0] * 1.7, playerPos[1], playerPos[2] + w.front[2] * 1.7]; // round into the picture first
+      // B5: close in, each takes a free slot; a climber leaps onto the cart's rim
+      const strike = !goal && w.strike && w.slots && MELEE.has(n.type) && !e.def?.prey ? w.strike : null;
+      let slot = null, spot = null, full = false;
+      if (strike && d0(n, playerPos) <= Math.max((STRIKE[n.type] || STRIKE.hollow).dist + 1.8, WAIT_DIST + 0.5)) {
+        const free = SLOTS.filter((k) => !w.slots.taken.has(k)).map((k) => ({ k, at: strikeSpot(n.type, k, strike.eye, strike.view, w.floorAt || (() => 0)) }));
+        const best = free.sort((a, b) => groundDist(n.pos, a.at) - groundDist(n.pos, b.at))[0];
+        if (best) { slot = best.k; spot = best.at; to0 = spot; }
+        full = !best && d0(n, playerPos) <= WAIT_DIST; // all three taken: wait out here
+      }
+      if (!strike && !goal && w.slots && MELEE.has(n.type) && d0(n, playerPos) <= (def.reach || 1.6) + 0.3 && !w.inFront(n.pos)) to0 = [playerPos[0] + w.front[0] * 1.7, playerPos[1], playerPos[2] + w.front[2] * 1.7]; // round into the picture first
+      // B9: a Lamplighter's light: flinch once, then round it, never a swing from inside
+      const lamp = !goal && MELEE.has(n.type) && !e.def?.prey ? lampAt(n.pos, w.lamps) : null;
+      if (lamp && !n.flinched) { n.flinched = true; n.state = 'stagger'; n.t = 0; break; }
+      if (lamp) to0 = skirt(n.pos, lamp, playerPos);
       const d = groundDist(n.pos, to0);
-      if (goal && d <= Math.max(speed * dt, 0.1)) {
+      if (!w.slots) { n.stall = d > (n.lastD ?? Infinity) - 0.2 * dt ? (n.stall || 0) + dt : 0; n.lastD = d; }
+      // B6: a runner lurches and changes side while it comes, so its head is not a standing target
+      if (runner && !goal && !spot && !lamp && to0 === playerPos && d > HOLLOW_RUN.weaveFrom) to0 = weave(n, playerPos, t);
+      if (spot && d <= STRIKE[n.type].from && speed > 0) { // the last stretch, straight through the air: a leap onto the rim, or a haul up
+        const to = sub(spot, n.pos), len = Math.hypot(...to), step = STRIKE[n.type].speed * dt;
+        if (len <= step + 0.02) {
+          n.pos = spot; n.state = 'windup'; n.t = 0; n.windup = 0; n.slot = slot; w.slots.taken.add(slot); w.slots.n++;
+        } else { n.pos = n.pos.map((v, i) => v + (to[i] / len) * step); n.t = t; n.why = 'leap'; }
+      } else if (full) {
+        n.t = t; n.why = 'full';
+      } else if (goal && d <= Math.max(speed * dt, 0.1)) {
         n.wp = (n.wp || 0) + 1;
         n.t = t; n.why = 'goal';
-      } else if (!goal && d <= (def.reach || 1.6) && !(w.slots && MELEE.has(n.type) && !(w.inFront(n.pos) && w.slots.n < MAX_FRONT))) {
+      } else if (!strike && !goal && !lamp && (d <= (def.reach || 1.6) || (!w.slots && n.stall > 1 && d <= (def.reach || 1.6) + 0.7)) && !(w.slots && MELEE.has(n.type) && !(w.inFront(n.pos) && w.slots.n < MAX_FRONT))) { // without a view there are no slots: one blocked by those in front swings over them
         n.state = 'windup';
         n.t = 0;
         n.windup = 0;
         if (w.slots && MELEE.has(n.type)) w.slots.n++;
-      } else if (!goal && w.slots && MELEE.has(n.type) && w.slots.n >= MAX_FRONT && d <= WAIT_DIST) {
+      } else if (!strike && !goal && w.slots && MELEE.has(n.type) && w.slots.n >= MAX_FRONT && d <= WAIT_DIST) {
         n.t = t; n.why = 'full'; // the front is full: wait out here, in the picture
       } else if (d > 1e-6) {
         // round crates and rubble when the world knows about them, else straight at the player
@@ -389,6 +433,11 @@ export function updateEnemy(e, dt, world) {
           remaining = 0;
         }
       }
+      if (atGiftSpot(e.def, wp, path.length)) { // B9: he stops and gives
+        events.push({ type: 'lampReady', id: n.id });
+        n.state = 'gift'; n.pos = pos; n.wp = wp; n.t = 0;
+        break;
+      }
       if (wp >= path.length) {
         events.push({ type: 'vanished', id: n.id });
         n.alive = false;
@@ -423,8 +472,9 @@ export function hitEnemy(e, zone, rng) {
   const rand = typeof rng === 'function' ? rng : () => 0;
 
   if (e.type === 'lamplighter') {
+    if (e.state !== 'walk' && e.state !== 'waiting') return { enemy: e, events: [] };
     return {
-      enemy: { ...e, alive: false },
+      enemy: { ...e, state: 'snuffed', t: 0 },
       events: [{ type: 'innocentHit', id: e.id }],
     };
   }

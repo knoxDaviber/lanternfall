@@ -24,7 +24,8 @@
 import { add, dist, len, norm, scale, sub } from './vec.js';
 import { makeRail } from './rail.js';
 import { placeSecret, windowMetres } from './secrets.js';
-import { ENEMY_TYPES } from './enemies.js';
+import { placeBoard } from './boards.js';
+import { ENEMY_TYPES, HOLLOW_RUN } from './enemies.js';
 import { floorAt, fixSpawn, isFree, segmentBlocked, pullToTrack } from './layout.js';
 import { planEntry } from './entry.js';
 import { framing } from './framing.js';
@@ -218,7 +219,8 @@ function addEntry(out, s, j, origin, ahead, layout, track, doors) {
     const d = norm([out.pos[0] - origin[0], 0, out.pos[2] - origin[2]]);
     const from = add(out.pos, scale(d, OPEN_ENTRY)), mouth = add(out.pos, scale(d, 0.5));
     out.entry = [from, mouth];
-    out.delay = Math.max(0, out.delay - (OPEN_ENTRY + 0.5) / ((ENEMY_TYPES[out.type].speed || 1) * 0.55));
+    const walk = out.type === 'hollow' ? HOLLOW_RUN.mid : (ENEMY_TYPES[out.type].speed || 1) * 0.55;
+    out.delay = Math.max(0, out.delay - (OPEN_ENTRY + 0.5) / walk);
     return;
   }
   if (!layout.halfWidth || out.type !== 'hollow' || out.path || s.prey || s.escort || s.safe || num(s.at && s.at[1])) return;
@@ -231,7 +233,7 @@ function addEntry(out, s, j, origin, ahead, layout, track, doors) {
   if (isNew && !layout.doors.some((d) => dist(d.pos, door.pos) < 1)) layout.doors.push(door);
   out.entry = [from, mouth];
   // it sets off early by the length of the way in (walked in lantern light, so slowed), to arrive on the chapter's timing
-  out.delay = Math.max(0, out.delay - (dist(from, mouth) + dist(mouth, out.pos)) / (ENEMY_TYPES.hollow.speed * 0.55));
+  out.delay = Math.max(0, out.delay - (dist(from, mouth) + dist(mouth, out.pos)) / 4); // about its pace on the way in (B6)
 }
 
 function compileSpawns(spawns, origin, ahead, layout, view, track) {
@@ -245,7 +247,7 @@ function compileSpawns(spawns, origin, ahead, layout, view, track) {
       groundY: origin[1], // claude: lets enemies settle onto the floor
       delay: num(s && s.delay),
     };
-    for (const k of ['safe', 'tell', 'escort', 'prey', 'crawl']) if (s?.[k] !== undefined) out[k] = s[k];
+    for (const k of ['safe', 'tell', 'escort', 'prey', 'crawl', 'crate']) if (s?.[k] !== undefined) out[k] = s[k];
     const lost = s && (s.path || s.door) ? 0 : lostTime(out.type, origin, localToWorld(origin, ahead, (s && s.at) || [0, 0, 0]), out.pos);
     if (Array.isArray(s.path)) {
       out.path = s.path.map((p) => localToWorld(origin, ahead, squeeze(p, layout.halfWidth))); // cross inside the lane
@@ -270,7 +272,20 @@ function compileSpawns(spawns, origin, ahead, layout, view, track) {
       out.spread = localToWorld([0, 0, 0], ahead, s.spread);
     }
     if (out.count > 1) out.stagger = 2 * (out.stagger ?? 0.4); // as the delay above
-    addEntry(out, s, j, origin, ahead, layout, track, doors);
+    if (s?.lead) { // B6: the first one is there already, running; moved only along the rail, never off to a side
+      out.delay = 2 * (s.delay || 0);
+      const want = localToWorld(origin, ahead, squeeze(s.at, layout.halfWidth));
+      const off = norm([want[0] - origin[0], 0, want[2] - origin[2]]);
+      if (dist(out.pos, want) > 0.5 || off[0] * view.ahead[0] + off[2] * view.ahead[2] < Math.cos(0.75)) { // or the stop looks elsewhere
+        // in the picture: on the look's own line, else a little to one side of it (a bent street has houses on the line)
+        const spots = [14, 12.5, 11, 10, 9, 8].flatMap((d) => [0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45, 0.6, -0.6, 0.75, -0.75]
+          .map((t) => localToWorld(origin, view.ahead, [Math.sin(t) * d, 0, Math.cos(t) * d])));
+        const straight = spots.find((q) => isFree(layout, q[0], q[2]) && !segmentBlocked(layout, [origin[0], origin[1] + 1.6, origin[2]], [q[0], q[1] + 1.4, q[2]]));
+        const { pos, dir } = s.at[2] < 0 ? behindTrack(track.points, track.index, -s.at[2]) : alongTrack(track.points, track.index, s.at[2]);
+        out.pos = straight || add(pos, scale(norm(cross(dir, UP)), squeeze(s.at, layout.halfWidth)[0]));
+      }
+    }
+    else addEntry(out, s, j, origin, ahead, layout, track, doors);
     return out;
   });
 }
@@ -425,9 +440,12 @@ export function compileChapter(def, { variant = 0 } = {}) {
     return { id: `secret-${def.id}-${n}`, pos: p.pos, u0: p.u0, u1: Math.min(p.u1, b), ride: x.ride, kind: x.kind, text: x.text, hide: x.hide || 'ledge', side: p.side };
   });
 
+  const boards = (def.boards || []).map((x) => placeBoard(rail, layout, stops, x, def.set)); // B10: painted boards on the rides
+
   return {
     id: def.id,
     name: def.name,
+    ...(boards.length ? { boards } : {}),
     ...(secrets.length ? { secrets } : {}),
     outdoor: Boolean(def.outdoor),
     flooded: Boolean(def.flooded), // mine set under black water: no amber lamps, a water plane, mist

@@ -72,6 +72,7 @@ export function createHud(root) {
 
   // --- bottom right: brass rounds ---------------------------------------
   const ammoBox = make(hud, 'div', 'lf-ammo');
+  const gunEl = make(ammoBox, 'div', 'lf-gun', 'Revolver'); // B3: the one gun in the hand
   const roundsRow = make(ammoBox, 'div', 'lf-rounds');
   const rounds = [];
   for (let i = 0; i < ROUNDS; i++) rounds.push(make(roundsRow, 'div', 'lf-round'));
@@ -145,7 +146,8 @@ export function createHud(root) {
   function oilPop(amount) {
     const n = document.createElement('div');
     n.className = 'lf-oil-pop';
-    n.textContent = '+' + Math.round(amount || 0) + ' oz';
+    n.textContent = '+' + Math.round(amount || 0);
+    oilBox.classList.remove('lf-oil--bump'); void oilBox.offsetWidth; oilBox.classList.add('lf-oil--bump');
     pops.appendChild(n);
     setTimeout(function () { if (n.parentNode) n.parentNode.removeChild(n); }, 1100);
   }
@@ -207,7 +209,17 @@ export function createHud(root) {
     if (ammo !== cache.ammo) {
       cache.ammo = ammo;
       for (let i = 0; i < ROUNDS; i++) rounds[i].classList.toggle('lf-round--spent', i >= ammo);
-      reloadEl.hidden = ammo !== 0;
+      reloadEl.hidden = ammo !== 0 || cache.long;
+    }
+    const long = p.weapon === 'scattergun' || p.weapon === 'lever';
+    const left = !long ? 0 : p.weapon === 'lever' ? p.lever || 0 : p.buck || 0;
+    const gun = !long ? 'Revolver' : (p.weapon === 'lever' ? 'Rifle \u00b7 ' : 'Shotgun \u00b7 ') + left;
+    if (gun !== cache.gun) {
+      cache.gun = gun; cache.long = long;
+      gunEl.textContent = gun;
+      gunEl.classList.toggle('lf-gun--long', long);
+      roundsRow.style.display = long ? 'none' : '';
+      reloadEl.hidden = long || ammo !== 0;
     }
 
     const score = Math.max(0, Math.floor(game.score.score || 0));
@@ -265,7 +277,11 @@ export function createHud(root) {
 
   show(false);
 
-  return { update: update, onEvent: onEvent, show: show, aim: aim };
+  // B10: the gauge swells with the big line; bump() is the single jolt of the first hit
+  function life(on, soft) { oilBox.classList.toggle('lf-oil--life', !!on && !soft); oilBox.classList.toggle('lf-oil--still', !!on && !!soft); } // soft flashes: swollen but steady
+  function bump() { oilBox.classList.remove('lf-oil--bump'); void oilBox.offsetWidth; oilBox.classList.add('lf-oil--bump'); }
+
+  return { update: update, onEvent: onEvent, show: show, aim: aim, life: life, bump: bump };
 }
 
 export default createHud;

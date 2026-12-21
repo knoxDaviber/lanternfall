@@ -93,7 +93,9 @@ export function createShooter(ctx) {
     const aim = { point: h.point.toArray(), dir: raycaster.ray.direction.toArray() };
     // behind: the first shootable thing past a wall on this ray, so a blocked shot can say what stopped it
     const behind = !data ? hits.filter((x) => x.distance > h.distance).map((x) => dataOf(x.object)).find(Boolean) ?? null : null;
-    return { hit: data, point: h.point, normal, wall: !data, aim, behind };
+    // B3: what else stands in this line, for the rifle (never a Lamplighter: only the one aimed at can be shot)
+    const line = data?.kind === 'enemy' ? [data, ...hits.map((x) => dataOf(x.object)).filter((d) => d?.kind === 'enemy' && d.id !== data.id && !ctx.run.game.enemies.some((e) => e.id === d.id && e.type === 'lamplighter'))] : [data];
+    return { hit: data, point: h.point, normal, wall: !data, aim, behind, line };
   }
 
   // the 30 ms pose cache is real time; tools that step the game faster than that must drop it before picking
@@ -150,8 +152,8 @@ export function createShooter(ctx) {
     if (p.ammo === 0 && !(p.buck > 0) && !(p.lever > 0)) return refuse('Empty. Hold Space to reload', 'dryFire');
     const w = p.weapon || 'revolver';
     if (w === 'scattergun' && p.buck > 0) return shootSpread();
-    const { hit, point, normal, aim, behind } = pick();
-    const r = w === 'lever' && p.lever > 0 ? G.fireLever(ctx.run.game, hit, aim) : G.fire(ctx.run.game, hit, aim);
+    const { hit, point, normal, aim, behind, line } = pick();
+    const r = w === 'lever' && p.lever > 0 ? G.fireLever(ctx.run.game, line || [hit], aim) : G.fire(ctx.run.game, hit, aim);
     ctx.run.game = r.game;
     if (r.events.some(e => e.type === 'shot') && point) {
       ctx.run.fx.impact(point, normal, hit ? hit.kind : 'wall', hit?.zone);

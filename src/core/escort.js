@@ -3,7 +3,7 @@ export const ESCORT_DMG = 15;
 export function wardOf(enemies) {
   if (!Array.isArray(enemies)) return null;
   for (const e of enemies) {
-    if (e && e.type === 'lamplighter' && e.alive && e.def?.escort) {
+    if (e && e.type === 'lamplighter' && e.alive && e.def?.escort && (e.state === undefined || e.state === 'walk' || e.state === 'waiting')) {
       return e;
     }
   }

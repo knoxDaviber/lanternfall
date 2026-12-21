@@ -30,6 +30,7 @@ function leanOil(ch) {
 }
 leanOil(ch2);
 leanOil(ch3);
+ch2.drops = [0.6, 1.5, 2]; // B6: the mouth bites sooner now
 
 // Set pieces: "something follows the cart". The camera turns to face back down the line.
 function insertStop(ch, segIndex, len, stop) {
@@ -125,6 +126,16 @@ function addChase(ch, stop, chase) {
 const lamp = (at) => ({ kind: 'lamp', at, delay: 0, tell: 0, radius: 5 });
 
 // The pithead (old index 1) left the play order; its file stays for after 1.0.
+// B3: the Lamplighters who leave a gun crate when they get through (B9 gives them their line)
+function addCrate(ch, stop, crate, extra = {}) {
+  const st = ch.track.filter((s) => s.stop)[stop].stop;
+  const i = st.spawns.findIndex((x) => x.type === 'lamplighter'); // the first man there: one gift a stop
+  st.spawns = st.spawns.map((x, k) => (k === i ? { ...x, crate, ...extra } : x));
+}
+addCrate(ch1, 3, 'scattergun'); addCrate(ch2, 8, 'scattergun'); addCrate(ch3, 10, 'lever'); addCrate(galleries, 3, 'lever');
+// B9: the chapel's first gives oil. Nothing attacks there, so he is the stop: at once, and near enough to name
+addCrate(ch3, 2, 'oil', { delay: 0.5, at: [-3.5, 0, 8], path: [[-3.5, 0, 8], [-0.8, 0, 6.5], [2, 0, 8], [6, 0, 10]] });
+
 // P2: where a retry wakes (stop indices, after all inserted stops)
 ch1.checkpoints = [0, 4, 8, 12]; ch2.checkpoints = [0, 4, 7, 11]; ch3.checkpoints = [0, 3, 5, 8, 11]; galleries.checkpoints = [0, 3, 6, 8, 11]; ch4.checkpoints = [0, 3, 5, 8];
 export const CHAPTERS = [ch1, ch2, ch3, galleries, ch4];
@@ -176,6 +187,20 @@ const SECRETS = {
 };
 for (const ch of CHAPTERS) ch.secrets = SECRETS[ch.id];
 
+// B10: boards painted by the lampbearers before you, on the ride BEFORE the thing they speak of (ride n leads to stop n)
+const board = (ride, text) => ({ ride, text });
+const BOARDS = {
+  gate: [
+    board(0, 'AIM FOR THE HEAD'), board(1, 'THEY SPILL OIL. SHOOT IT. LIVE'), board(3, 'WHITE ONES STILL BURN. LET THEM PASS'),
+    board(4, 'LOOK UP'), board(5, 'WHEN IT WAILS, GET DOWN'), board(6, 'CUT THE ROPE. DROP THE LOAD'), board(8, 'BARRELS BURN'),
+    board(10, 'WE WERE NINE. NOW I PAINT ALONE'), board(13, 'THREE SHOTS OPEN THE GATE'),
+  ],
+  mouth: [board(2, 'WHEN IT SHRIEKS, FIND IT FAST')],
+  chapel: [board(1, 'LIGHT HOLDS IT. THEN SHOOT'), board(3, 'IT WANTS YOUR FLAME. KILL IT')],
+  galleries: [board(4, 'WAIT FOR THE BELL, THEN SHOOT')],
+};
+for (const ch of CHAPTERS) if (BOARDS[ch.id]) ch.boards = BOARDS[ch.id];
+
 // A2: replay set-ups for chapters 2 to 5. The alt of a stop is its finished spawn list mirrored left to right with every
 // delay 1.5 s later: same types and counts, other side, other timing. Chapter 1 carries its alts in ch1.js.
 function mirrorAlt(ch, picks) {
@@ -197,3 +222,49 @@ mirrorAlt(ch2, [1, 5, 9, 10]);
 mirrorAlt(ch3, [0, 4, 7, 9]);
 mirrorAlt(galleries, [0, 2, 6, 9]);
 mirrorAlt(ch4, [1, 2, 3, 4]);
+
+// B6: the threat starts at once. At every fighting stop the wait before the first hostile is cut, one Hollow runs in
+// first from close enough to strike in 3 to 6 s (4 to 7 in chapter 1), and nothing that hits from afar beats it to you.
+const LEAD_M = 14;
+const HOSTILE = (s) => s.type !== 'lamplighter';
+const RUNNER = (s) => s.type === 'hollow' && !s.prey && !s.door;
+function lead(spawns, first, hold) {
+  if (!spawns.some(HOSTILE)) return spawns;
+  const wait = Math.min(...spawns.filter(HOSTILE).map((s) => s.delay || 0));
+  let out = spawns.map((s) => (HOSTILE(s) ? { ...s, delay: (s.delay || 0) - wait } : s));
+  if (!out.some(RUNNER)) { // taken out of a group where there is one, so the wave is no bigger
+    const g = out.findIndex((s) => s.type === 'hollow' && !s.prey && s.count > 1);
+    out = [{ type: 'hollow', at: [0, 0, LEAD_M], delay: 0 }, ...out.map((s, k) => (k === g ? { ...s, count: s.count - 1 } : s))];
+  }
+  const i = out.reduce((b, s, k) => (RUNNER(s) && (b < 0 || s.delay < out[b].delay) ? k : b), -1);
+  return out.map((s, k) => {
+    if (k === i) {
+      const far = Math.hypot(s.at[0], s.at[2]), near = Math.min(1, LEAD_M / (far || 1));
+      return { ...s, delay: hold, lead: true, at: [s.at[0] * near, s.at[1], s.at[2] * near] }; // lead: no walk-in (levelgen)
+    }
+    const min = Math.max(hold, s.type === 'wailer' ? first + 1.5 : s.type === 'moth' ? first + 0.5 : s.type === 'lurker' ? first : 0);
+    return (s.delay || 0) < min ? { ...s, delay: min } : s;
+  });
+}
+// B6: fights are over sooner now that they run, so the middle chapters send a last pair after the rest
+function closer(spawns, side, n = 2) {
+  if (!spawns.some((s) => s.type === 'hollow' && !s.prey)) return spawns;
+  const last = Math.max(...spawns.map((s) => s.delay || 0));
+  return [...spawns, { type: 'hollow', at: [2 * side, 0, 16], delay: last + 2, count: n, stagger: 1.2, spread: [-1.5 * side, 0, 1] }];
+}
+
+// two short stops where the runner would arrive too soon: it sets off a moment later (stop index: seconds, doubled by levelgen)
+const HOLD = new Map([[ch1, { 8: 1.3 }], [ch2, { 4: 0.35 }]]);
+for (const ch of CHAPTERS) {
+  for (const [n, { stop }] of ch.track.filter((t) => t.stop).entries()) {
+    if (stop.boss || stop.runaway) continue;
+    const first = ch === ch1 ? 1.4 : 0.3;
+    if ((ch === ch2 || ch === ch3 || ch === galleries) && !/scare|calm/.test(stop.intent || '')) {
+      stop.spawns = closer(stop.spawns, n % 2 ? 1 : -1, ch === ch2 ? 1 : 2);
+      if (stop.alt) stop.alt = { ...stop.alt, spawns: closer(stop.alt.spawns, n % 2 ? -1 : 1, ch === ch2 ? 1 : 2) };
+    }
+    const hold = HOLD.get(ch)?.[n] || 0;
+    stop.spawns = lead(stop.spawns, first, hold);
+    if (stop.alt) stop.alt = { ...stop.alt, spawns: lead(stop.alt.spawns, first, hold) };
+  }
+}

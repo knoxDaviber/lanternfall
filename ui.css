@@ -830,8 +830,6 @@
 .lf-scr-layer[data-screen="title"], .lf-scr-layer[data-screen="chapters"] { background: rgba(5, 7, 10, .45); }
 
 /* buckshot counter (claude) */
-.lf-buck { position: fixed; right: 28px; bottom: 58px; display: flex; gap: 3px; pointer-events: none; }
-.lf-buck i { width: 7px; height: 17px; border-radius: 2px 2px 0 0; background: linear-gradient(#a8342c 0 68%, #b59552 68%); box-shadow: 0 1px 2px #000; }
 
 /* settings options (claude) */
 .lf-scr-row-value .lf-scr-opt { margin-left: 1.1em; font-size: 16px; color: rgba(217, 207, 191, .5); }
@@ -857,7 +855,7 @@
 /* ------------------------------------------- big screens (claude) -- */
 /* main.js sets --lf-ui from the window size (1.1 at 720p, about 2 on a 1440p monitor). Zoom the
    contents, never the full-screen containers, and nothing that is positioned in pixels from JS. */
-.lf-scr-layer > *, .lf-hud > *, .lf-card > *, .lf-hint, .lf-buck { zoom: var(--lf-ui, 1); }
+.lf-scr-layer > *, .lf-hud > *, .lf-card > *, .lf-hint { zoom: var(--lf-ui, 1); }
 .lf-scr-page { padding-top: 44px; padding-bottom: 28px; }
 .lf-pop { font-size: calc(15px * var(--lf-ui, 1)); }
 .lf-pop--head { font-size: calc(17px * var(--lf-ui, 1)); }
@@ -875,3 +873,41 @@
 body.lf-touch .lf-oil, body.lf-touch .lf-chapter { left: 96px; }
 body.lf-touch .lf-ammo { right: 96px; }
 body.lf-touch .lf-menuhint { display: none; }
+
+/* B2: the large line, same place on notice, death and results; and the loading flame */
+.lf-clickon { position: fixed; z-index: 2; right: 6vw; bottom: 9vh; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.lf-scr-link.lf-scr-go { font-family: var(--lf-serif); font-size: 30px; letter-spacing: .06em; text-transform: uppercase; color: var(--lf-amber); animation: lf-pulse 1.3s ease-in-out infinite; }
+.lf-scr-link.lf-scr-go::before { content: none; }
+.lf-scr-link.lf-scr-go.lf-scr-wait { color: var(--lf-bone); cursor: default; }
+.lf-clickon .lf-scr-side { position: absolute; top: 100%; margin-top: 10px; white-space: nowrap; }
+.lf-flame { width: 44px; height: 74px; }
+.lf-flame-flicker { width: 100%; height: 100%; transform-origin: 50% 100%; animation: lf-flicker .42s ease-in-out infinite alternate; }
+.lf-flame-shape { position: relative; width: 100%; height: 100%; overflow: hidden; clip-path: polygon(50% 0, 63% 20%, 84% 43%, 95% 66%, 87% 87%, 67% 100%, 33% 100%, 13% 87%, 5% 66%, 16% 43%, 37% 20%); background: rgba(217, 207, 191, .24); }
+.lf-flame-fill { position: absolute; inset: 0; transform-origin: 50% 100%; transform: scaleY(var(--lf-fill, .08)); transition: transform .3s ease; background: radial-gradient(ellipse 45% 40% at 50% 78%, #fff1c4, #ffae3b 55%, #c2491a 100%); }
+.lf-flame--full .lf-flame-fill { transform: scaleY(1); }
+@keyframes lf-flicker { from { transform: scale(1, 1) rotate(-2deg); opacity: .86; } to { transform: scale(.9, 1.07) rotate(2.5deg); opacity: 1; } }
+@keyframes lf-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
+
+/* B3: the gun in the hand */
+.lf-gun { text-transform: uppercase; letter-spacing: .08em; font-size: 14px; color: var(--lf-bone); text-align: right; margin-bottom: 6px; }
+.lf-gun--long { font-size: 24px; color: var(--lf-amber); }
+
+/* B4: the crosshair names what it is on; oil drops ask to be shot */
+.lf-cross.lf-cross--enemy[data-style] .lf-cross-ring, .lf-cross.lf-cross--enemy .lf-cross-ring { border-color: var(--lf-amber); border-width: 3px; box-shadow: 0 0 8px var(--lf-amber); transform: scale(.55); }
+.lf-cross-word { position: absolute; left: 50%; top: calc(100% + 4px); transform: translateX(-50%); white-space: nowrap; font: calc(18px * var(--lf-ui, 1)) var(--lf-serif); letter-spacing: .12em; color: #f4efe4; text-shadow: 0 0 6px #000, 0 1px 2px #000; }
+.lf-drops { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+.lf-drop { position: absolute; left: 0; top: 0; }
+.lf-drop-ring { position: absolute; left: -38px; top: -38px; width: 72px; height: 72px; border: 2px solid var(--lf-amber); border-radius: 50%; box-shadow: 0 0 4px #000, inset 0 0 4px #000; }
+.lf-drop-words { position: absolute; bottom: 44px; left: 0; transform: translateX(-50%); white-space: nowrap; font: calc(20px * var(--lf-ui, 1)) var(--lf-serif); letter-spacing: .08em; color: #ffd08a; text-shadow: 0 0 6px #000, 0 1px 2px #000; }
+.lf-oil--bump { animation: lf-oil-bump .45s ease-out; transform-origin: left bottom; }
+@keyframes lf-oil-bump { 35% { transform: scale(1.18); filter: brightness(1.6); } }
+
+/* B10: the one big line of the first ride, and the oil that flies off the lantern at the first hit */
+.lf-bigline { position: fixed; left: 16.67vw; width: 66.66vw; top: 9vh; pointer-events: none; z-index: 26; }
+.lf-bigline svg { width: 100%; overflow: visible; }
+.lf-bigline text { font-family: var(--lf-black); font-size: 96px; fill: #ffd08a; paint-order: stroke; stroke: #0b0704; stroke-width: 8px; filter: drop-shadow(0 0 18px rgba(255, 150, 40, .7)); }
+.lf-splash { position: fixed; bottom: 30vh; border-radius: 50% 50% 50% 50% / 65% 65% 40% 40%; background: #e8a23c; box-shadow: 0 0 10px rgba(255, 170, 60, .9); pointer-events: none; z-index: 24; animation: lf-splash .85s ease-out forwards; }
+@keyframes lf-splash { 60% { transform: translate(var(--dx), var(--dy)); opacity: 1; } 100% { transform: translate(calc(var(--dx) * 1.15), calc(var(--dy) + 120px)); opacity: 0; } }
+.lf-oil--life { animation: lf-oil-life 2s ease-in-out infinite; transform-origin: left bottom; }
+.lf-oil--still { transform: scale(1.22); transform-origin: left bottom; filter: brightness(1.5); }
+@keyframes lf-oil-life { 0%, 100% { transform: scale(1.35); filter: brightness(1.9); } 50% { transform: scale(1.08); filter: brightness(1.1); } }

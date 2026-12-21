@@ -11,6 +11,7 @@ export default {
   dark: [0.6, 0.85], // 0 open sky .. 1 the deep
   speed: 4,
   drops: [0.4, 1, 1.8], // F2: oil comes by need
+  dmgScale: 0.85, // B6
 
   track: [
     // 0 the rim: the cavern opens, far below the outline of a lamp as big as a church

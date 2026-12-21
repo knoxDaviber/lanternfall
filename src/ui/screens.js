@@ -81,6 +81,8 @@ const NOTICE_LINES = [
 ];
 
 import { padify } from '../play/gamepad.js';
+import { clickOn, newScreen } from './clickon.js';
+import { flame } from './flame.js';
 const CONTROLS_NOTE =
   'Mouse to aim · Left click to fire · Hold Space or right mouse to duck and reload · ' +
   'Q to flare the lamp · Hold E to shutter it · Esc to pause';
@@ -181,19 +183,52 @@ export function createScreens(root, handlers) {
     return el('nav', 'lf-scr-menu');
   }
 
+  // B2: the main line of the screen that is up, and what has been pressed on it
+  let on = null; // { screen, state, go }
+  const now = () => performance.now() / 1000;
+  const targetOf = (e) => (!e.target?.closest ? 'page' : e.target.closest('.lf-scr-go') ? 'go' : e.target.closest('a, button, input, .lf-scr-sound') ? 'other' : 'page');
+  function press(ev, event) {
+    if (!on) return;
+    const r = clickOn(on.screen, on.state, { t: now(), ...ev });
+    on.state = r.state;
+    if (r.act === 'block' || r.act === 'queue' || (r.act === 'go' && ev.type === 'key')) { event?.preventDefault(); event?.stopPropagation(); }
+    if (r.act === 'queue') h.onQueue?.(); // still inside the gesture
+    if (r.act === 'go' && on.go) on.go.click(); // a real click on the line: same sound, same handler
+  }
+  if (typeof addEventListener === 'function') {
+    addEventListener('pointerdown', (e) => { if (e.button === 0) press({ type: 'down', target: targetOf(e) }, e); }, true);
+    addEventListener('click', (e) => {
+      const target = targetOf(e);
+      if (target !== 'page' && (!e.isTrusted || e.detail === 0)) return; // Enter on a link (keydown already judged it), our own .click()
+      press({ type: 'click', target }, e);
+    }, true);
+    addEventListener('keydown', (e) => press({ type: 'key', key: e.code, repeat: e.repeat, target: targetOf(e) }, e), true);
+  }
+
+  // The large line, at the same place on the notice, death and results screens.
+  function goLine(host, screen, label, onClick, ready = true) {
+    const foot = el('div', 'lf-clickon');
+    const go = link(label, 'lf-scr-go', () => { if (on?.state.ready) onClick(); });
+    foot.appendChild(go);
+    host.appendChild(foot);
+    on = { screen, state: newScreen(now(), ready), go };
+    return { foot, go };
+  }
+
   function present(name, build) {
     const host = ensureLayer();
     teardown();
     host.textContent = '';
     current = name;
+    on = null;
     // a screen with buttons needs the real cursor: drop pointer lock and the HUD's cursor:none
     document.exitPointerLock?.();
     document.body.style.cursor = '';
     host.dataset.screen = name; // claude: lets the title show the town behind it
 
     const page = el('div', 'lf-scr-page');
-    build(page);
     host.appendChild(page);
+    build(page, host);
 
     host.classList.remove('lf-scr-layer--on');
     void host.offsetWidth; // force reflow so the fade-in transition re-runs
@@ -201,7 +236,7 @@ export function createScreens(root, handlers) {
     host.style.pointerEvents = 'auto';
 
     // Land focus on the first link so Enter and Space work immediately.
-    const first = page.querySelector('a[href]');
+    const first = host.querySelector('.lf-scr-go[href]') || page.querySelector('a[href]');
     if (first) {
       try { first.focus({ preventScroll: true }); } catch (_) { first.focus(); }
     }
@@ -210,6 +245,7 @@ export function createScreens(root, handlers) {
   function hideAll() {
     teardown();
     current = null;
+    on = null;
     if (!layer) return;
     const active = document.activeElement;
     if (active && layer.contains(active) && typeof active.blur === 'function') active.blur();
@@ -453,7 +489,7 @@ export function createScreens(root, handlers) {
 
   function showNotice(n, onDone, label = 'Go down', wait = false) {
     let enable = () => {};
-    present('notice', (page) => {
+    present('notice', (page, host) => {
       page.classList.add('lf-scr-doc', 'lf-scr-doc--' + (n.kind || 'notice'));
       page.appendChild(el('div', 'lf-scr-kicker', n.heading));
       page.appendChild(el('div', 'lf-scr-rule'));
@@ -461,22 +497,29 @@ export function createScreens(root, handlers) {
       for (const line of n.lines) body.appendChild(el('p', 'lf-scr-doc-line', line));
       page.appendChild(body);
       page.appendChild(el('div', 'lf-scr-doc-signed', n.signed));
-      const nav = menu();
-      // P3: until the build is done this is not a link: it cannot be clicked into a stall
-      let ready = !wait;
-      const go = link(ready ? label : 'Lighting the lamp', ready ? null : 'lf-scr-wait', () => { if (ready) onDone(); });
-      if (!ready) { go.removeAttribute('href'); go.setAttribute('aria-disabled', 'true'); }
-      enable = () => { ready = true; go.textContent = label; go.classList.remove('lf-scr-wait'); go.setAttribute('href', '#'); go.removeAttribute('aria-disabled'); };
-      nav.appendChild(go);
-      page.appendChild(nav);
+      const text = label === 'Go down' ? 'Click anywhere to start' : label === 'Back' ? 'Back' : 'Click anywhere to go on';
+      // the ledger notice comes straight out of the last fight: it waits like the results do
+      const { foot, go } = goLine(host, label === 'Read the ledger' ? 'results' : 'notice', wait ? 'Loading' : text, onDone, !wait);
+      if (!wait) return;
+      const lamp = flame();
+      foot.insertBefore(lamp, go);
+      // P3: until the build is done this is not a link; a press is remembered (clickon.js)
+      go.classList.add('lf-scr-wait'); go.removeAttribute('href'); go.setAttribute('aria-disabled', 'true');
+      const screen = on;
+      enable = () => {
+        if (on !== screen) return;
+        lamp.classList.add('lf-flame--full');
+        go.textContent = text; go.classList.remove('lf-scr-wait'); go.setAttribute('href', '#'); go.removeAttribute('aria-disabled');
+        press({ type: 'ready' });
+      };
     });
-    return { enable };
+    return { enable: () => enable() };
   }
 
   /* --- death ------------------------------------------------------------ */
 
   function showDeath(game) {
-    present('death', (page) => {
+    present('death', (page, host) => {
       const score = (game && game.score) || {};
       page.appendChild(heading('The dark takes you.', true));
       page.appendChild(el('div', 'lf-scr-rule'));
@@ -488,22 +531,20 @@ export function createScreens(root, handlers) {
       page.appendChild(ledger);
       page.appendChild(el('p', 'lf-scr-note', deathLine(game?.lastKiller?.by, game?.lastKiller?.type)));
 
-      const nav = menu();
-      nav.appendChild(link('Back to the last lit lamp', null, () => {
+      const { foot } = goLine(host, 'death', 'Click anywhere to try again', () => {
         if (typeof h.onContinue === 'function') h.onContinue();
-      }));
+      });
       page.appendChild(el('p', 'lf-scr-note', 'You wake at the last lit lamp, oil at least 60.'));
-      nav.appendChild(link('Abandon', null, () => {
+      foot.appendChild(link('Abandon', 'lf-scr-side', () => {
         if (typeof h.onQuit === 'function') h.onQuit();
       }));
-      page.appendChild(nav);
     });
   }
 
   /* --- results ---------------------------------------------------------- */
 
   function showResults(game, chapterDef, hasNext) {
-    present('results', (page) => {
+    present('results', (page, host) => {
       const score = (game && game.score) || {};
       const name = (chapterDef && chapterDef.name) || 'Shaft';
 
@@ -543,18 +584,11 @@ export function createScreens(root, handlers) {
         page.appendChild(el('p', 'lf-scr-close', 'The Great Lamp burns. Hollowmere sleeps.'));
       }
 
-      const nav = menu();
-      if (hasNext) {
-        nav.appendChild(link('Go deeper', null, () => {
-          if (typeof h.onNext === 'function') h.onNext();
-        }));
-      }
-      nav.appendChild(link('Back to the surface', null, () => {
-        if (typeof h.onQuit === 'function') h.onQuit();
-      }));
-      page.appendChild(nav);
+      const quit = () => { if (typeof h.onQuit === 'function') h.onQuit(); };
+      const { foot } = goLine(host, 'results', 'Click anywhere to go on', hasNext ? () => { if (typeof h.onNext === 'function') h.onNext(); } : quit);
+      if (hasNext) foot.appendChild(link('Back to the surface', 'lf-scr-side', quit));
     });
   }
 
-  return { showTitle, showChapters, showPause, showDeath, showResults, showNotice, hideAll };
+  return { showTitle, showChapters, showPause, showDeath, showResults, showNotice, hideAll, confirm: () => press({ type: 'pad' }) };
 }

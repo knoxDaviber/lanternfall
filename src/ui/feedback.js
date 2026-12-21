@@ -8,7 +8,7 @@ export function classifyShot(events) {
   if (!has('shot')) return null;
   const kill = events.find((e) => e.type === 'killed');
   if (kill) return { kind: kill.headshot ? 'head' : 'kill', zone: kill.headshot ? 'head' : 'body' }; // the HUD already says "head"
-  if (has('innocentHit')) return { kind: 'bad', text: 'A lamplighter! Do not shoot them' };
+  if (has('innocentHit')) return { kind: 'bad', text: 'That was a Lamplighter' };
   if (has('passThrough')) return { kind: 'blocked', text: 'No effect. It can only be hurt in the light' };
   if (has('heartShielded')) return { kind: 'blocked', text: 'Shielded. It can only be hurt in the light' };
   if (has('heartChip')) return { kind: 'blocked', text: 'Wax. Wait for her chest to open' };
@@ -53,16 +53,18 @@ export function createFeedback(root) {
   const note = make(layer, 'position:fixed;left:50%;top:calc(50% + 34px);transform:translateX(-50%);white-space:nowrap;opacity:0;' +
     "font:calc(21px * var(--lf-ui,1)) 'IM Fell English SC',serif;letter-spacing:.08em;text-shadow:0 0 6px #000,0 1px 2px #000");
 
-  // a Lamplighter under the crosshair: a crossed-out white ring and one word, for as long as the aim stays on him
+  // a Lamplighter under the crosshair: a crossed-out white ring and his name, for as long as the aim stays on him
   const friend = make(layer, 'position:fixed;left:50%;top:calc(50% + 34px);transform:translateX(-50%);white-space:nowrap;opacity:0;color:#f4efe4;pointer-events:none;' +
     "font:calc(21px * var(--lf-ui,1)) 'IM Fell English SC',serif;letter-spacing:.12em;text-shadow:0 0 6px #000,0 1px 2px #000");
-  friend.textContent = 'FRIEND';
+  friend.textContent = 'LAMPLIGHTER';
 
   // These two ride on the crosshair, so they follow the aim.
   const cross = root.querySelector('.lf-cross');
   const noRing = make(cross, 'position:absolute;inset:-12px;border-radius:50%;border:3px solid #f4efe4;opacity:0;pointer-events:none;zoom:var(--lf-ui,1);' +
     'background:linear-gradient(135deg,transparent 46%,#f4efe4 46%,#f4efe4 54%,transparent 54%)');
 
+  const word = make(cross, '');
+  word.className = 'lf-cross-word';
   const mark = make(cross, 'position:absolute;inset:-9px;opacity:0;pointer-events:none;zoom:var(--lf-ui,1)');
   for (const r of [45, 135, 225, 315]) {
     make(mark, `position:absolute;left:50%;top:50%;width:3px;height:11px;margin:-5.5px 0 0 -1.5px;background:currentColor;transform:rotate(${r}deg) translateY(-15px)`);
@@ -136,10 +138,16 @@ export function createFeedback(root) {
       note.style.color = tone(kind);
       fade(note, [{ opacity: 1 }, { opacity: 1, offset: 0.65 }, { opacity: 0 }], kind === 'miss' ? 450 : 1100);
     },
-    target(on) { cross.classList.toggle('lf-cross--on', on); },
+    /** B4: aim = null (nothing there) or { enemy, word } from core/aimlabel.js */
+    target(aim) {
+      cross.classList.toggle('lf-cross--on', !!aim && !aim.enemy);
+      cross.classList.toggle('lf-cross--enemy', !!aim?.enemy);
+      if (word.textContent !== (aim?.word || '')) word.textContent = aim?.word || '';
+    },
     friend(on) { friend.style.opacity = on ? 1 : 0; noRing.style.opacity = on ? 1 : 0; },
-    say(text, color = '#e8dfce', ms = 1100) {
+    say(text, color = '#e8dfce', ms = 1100, big = false) {
       msg.textContent = text;
+      msg.style.fontSize = big ? '34px' : '';
       msg.style.color = color;
       fade(msg, [{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], ms);
     },
@@ -185,6 +193,6 @@ export function createFeedback(root) {
         fade(arc, [{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], 900);
       }
     },
-    reset() { this.edges([]); this.reload(null); this.cover(''); this.target(false); this.friend(false); },
+    reset() { this.edges([]); this.reload(null); this.cover(''); this.target(null); this.friend(false); },
   };
 }

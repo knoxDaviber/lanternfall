@@ -2,6 +2,7 @@
 // Presentation only: reads game state, never mutates it.
 import * as THREE from 'three';
 import { outlineHull } from './rim.js';
+import { crateMesh } from './guncrate.js';
 import { playerPos } from '../core/game.js';
 
 const GLOW_CAP = 3000;
@@ -149,7 +150,12 @@ export function createFx(scene, camera) {
   function buildProjectile(p) {
     const group = new THREE.Group();
     let blob, hitGeo, cover = null, glint = null;
-    if (p.item === 'find') { // a wrapped ledger tied with cord: pale, square, nothing like an oil blob
+    if (p.crate) { // B3: a gun on a crate, standing still and facing the cart
+      blob = crateMesh(p.crate);
+      blob.scale.setScalar(1.3);
+      group.rotation.y = Math.atan2(camera.position.x - p.pos[0], camera.position.z - p.pos[2]);
+      hitGeo = new THREE.BoxGeometry(1.3, 0.9, 0.7);
+    } else if (p.item === 'find') { // a wrapped ledger tied with cord: pale, square, nothing like an oil blob
       blob = new THREE.Group();
       const book = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.26, 0.07), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.68, 0.5), toneMapped: false }));
       const cord = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.025, 0.08), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 0.05, 0.04), toneMapped: false }));
@@ -174,13 +180,6 @@ export function createFx(scene, camera) {
       const mat = new THREE.MeshBasicMaterial({ toneMapped: false });
       mat.color.setRGB(3, 1.6, 0.4); // overbright amber, blooms
       blob = new THREE.Mesh(dropGeo, mat);
-      if (p.item === 'shells') { // claude: a brass shell tin with a red band, not an oil blob
-        blob = new THREE.Group();
-        const tin = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.16, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.1, 0.45), toneMapped: false }));
-        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.05, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 0.12, 0.08), toneMapped: false }));
-        tin.rotation.z = band.rotation.z = 0.5;
-        blob.add(tin, band);
-      }
       hitGeo = hitGeoDrop;
     } else { // a wet black glob with ember cracks: plainly thrown at you, never a red disc
       blob = new THREE.Group();
@@ -199,11 +198,11 @@ export function createFx(scene, camera) {
     group.add(blob, hit);
     if (cover) group.add(cover);
     if (glint) group.add(glint);
-    if (p.kind === 'drop') { const m = blob.isMesh ? blob : blob.children[0]; outlineHull(m.geometry, m, 1.25); }
+    if (p.kind === 'drop' && !p.crate) { const m = blob.isMesh ? blob : blob.children[0]; outlineHull(m.geometry, m, 1.25); }
     group.position.fromArray(p.pos);
     scene.add(group);
     const entry = { group, blob, hit, light: null, kind: p.kind, cover, glint };
-    if (p.kind === 'drop' && p.item !== 'find' && dropLights.length < MAX_DROP_LIGHTS) {
+    if (p.kind === 'drop' && p.item !== 'find' && !p.crate && dropLights.length < MAX_DROP_LIGHTS) {
       const light = new THREE.PointLight(0xffae3b, 3, 4, 1);
       group.add(light);
       entry.light = light;
@@ -234,6 +233,7 @@ export function createFx(scene, camera) {
       if (!e || e.kind !== p.kind) { if (e) removeProjectile(p.id); e = buildProjectile(p); }
       e.group.position.fromArray(p.pos);
       lastProjPos.set(p.id, e.group.position);
+      if (p.crate) continue;
       e.blob.rotation.y += dt * 1.5;
       e.blob.rotation.x += dt * 0.7;
       if (p.item === 'find') { // glint every 0.8 s; the cover faces the cart
@@ -242,7 +242,7 @@ export function createFx(scene, camera) {
         continue;
       } // turns slowly in place; never pulses or flashes (its id is a string)
       if (p.kind === 'drop') {
-        const pulse = 1 + 0.15 * Math.sin(time * 6 + p.id);
+        const pulse = 1 + 0.25 * Math.sin(time * 3 + p.id); // B4: slow, so it reads as "take me"
         e.blob.scale.setScalar(pulse);
         // flashing accelerates in the last second before fade (t > 3)
         if (p.t > 3) {
@@ -479,9 +479,9 @@ export function createFx(scene, camera) {
 
   function onEvent(ev, game) {
     switch (ev.type) {
-      case 'crawlStep': case 'crawlDrop': case 'crawlFlare': { // grit shakes loose where it runs on the roof
+      case 'crawlStep': case 'crawlDust': case 'crawlDrop': case 'crawlFlare': { // grit shakes loose where it runs on the roof
         if (!ev.pos) break;
-        const [x, y, z] = ev.pos, n = ev.type === 'crawlStep' ? 5 : 14;
+        const [x, y, z] = ev.pos, n = ev.type === 'crawlStep' || ev.type === 'crawlDust' ? 7 : 14;
         for (let i = 0; i < n; i++) spawn(dust, x + (Math.random() - 0.5) * 0.6, y - 0.2, z + (Math.random() - 0.5) * 0.6,
           (Math.random() - 0.5) * 0.4, -0.5 - Math.random() * 0.8, (Math.random() - 0.5) * 0.4, 0.3, 0.26, 0.22, 0.5, 0.7, 1.4, 2);
         break;

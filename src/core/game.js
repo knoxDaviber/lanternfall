@@ -23,8 +23,10 @@ import { separate } from './separation.js';
 import { gradeStop } from './grade.js';
 import { makeEvent, updateEvent, shootEvent, blocksClear, fuelBlast } from './events.js';
 import { inView } from './threats.js';
+import { restView } from './strike.js';
 import { makeCountdown, startCountdown, tickCountdown, hitCountdown } from './countdown.js';
 import { wardOf, preyWorld, releasePrey, strikeWard } from './escort.js';
+import { LAMP_RADIUS, lampLit, onHisWay, lampAt } from './lamplighter.js';
 import { add, dist } from './vec.js';
 import { CHASE, makeRunners, updateRunner, runnerPos } from './chase.js';
 import { RUNAWAY, makeRunaway, hitBrake, updateRunaway } from './runaway.js';
@@ -73,6 +75,11 @@ const PIECE_PTS = 150;
 /** Oil for each step the combo multiplier climbs; buckshot shells for an S stop. */
 const COMBO_OIL = 2;
 const S_SHELLS = 4;
+/** B3: rounds in a gun crate, and how long a cleared stop waits for one still standing. */
+const CRATE_ROUNDS = 8;
+const CRATE_WAIT = 5;
+/** B9: the longest a cleared stop waits for a Lamplighter still walking to his spot. */
+const GIFT_WAIT = 9;
 /** Camera / eye height above the rail, in metres. */
 export const EYE_HEIGHT = 1.6;
 /** Lantern offset from the eye position (left hand, slightly low and forward). */
@@ -85,7 +92,6 @@ const BRAZIER_OIL = 5;
 /** What a find pays out, by its kind ('lore' is its own reward). */
 const FIND_OIL = 15;
 const FIND_SHELLS = 4;
-const FIND_LEVER = 8;
 const FIND_PTS = 500;
 /** Points for lighting a brazier (no score.js helper exists for this one). */
 const BRAZIER_PTS = 100;
@@ -108,6 +114,13 @@ const CLEAR_SLOWMO = 0.6;
 // positions
 // ---------------------------------------------------------------------------
 
+/** B5: the camera the strikers place themselves for: the stop's own, else the way the player looks. */
+function strikeView(s, eye, view) {
+  const st = s.rider.state === 'stopped' ? s.level.stops[s.rider.stopIndex] : null;
+  const look = st?.lookAt || eye.map((v, i) => v + view.fwd[i] * 10);
+  return { eye, view: restView(eye, look, st?.fov || 70) };
+}
+
 /** playerPos(g) → [x, y, z] : rail position at the rider's u, raised to eye height. */
 export function playerPos(g) {
   const { pos } = sampleRail(g.rail, g.rider.u);
@@ -125,14 +138,16 @@ export function lanternPos(g) {
  * `lightning` is only ever true outdoors (town level), per the spec.
  */
 export function litContext(g) {
+  const men = (g.enemies || []).filter(lampLit); // B9: his lamp is a lit zone
+  const base = men.length ? g.zones.concat(men.map((e) => ({ id: 'll-' + e.id, center: [e.pos[0], e.pos[1] + 1.2, e.pos[2]], radius: LAMP_RADIUS }))) : g.zones;
   return {
     lanternPos: lanternPos(g),
     radius: lightRadius(g.player),
     // claude: a Foreman's unbroken lamp is a lit zone around him
     zones: g.enemies && g.enemies.some((e) => e.type === 'foreman' && e.alive && !e.lampBroken)
-      ? g.zones.concat(g.enemies.filter((e) => e.type === 'foreman' && e.alive && !e.lampBroken)
+      ? base.concat(g.enemies.filter((e) => e.type === 'foreman' && e.alive && !e.lampBroken)
         .map((e) => ({ id: 'fl-' + e.id, center: [e.pos[0], e.pos[1] + 1.6, e.pos[2]], radius: 5 })))
-      : g.zones,
+      : base,
     lightning: !!(g.level && g.level.outdoor) && lightningActive(g.weather),
   };
 }
@@ -237,12 +252,32 @@ function applyKill(s, ev, type) {
     s.dropped = true;
     s.projectiles = s.projectiles.concat([makeDrop(s.nextId++, at, dropSize)]);
   }
-  // claude: a tin of buckshot: always from foremen, often from wailers, rarely from the rest
-  const shellChance = type === 'foreman' ? 1 : type === 'wailer' ? 0.5 : 0.04;
-  if (s.rng() < shellChance) {
-    s.projectiles = s.projectiles.concat([makeDrop(s.nextId++, [ev.pos[0] + 0.5, ev.pos[1] + 1.3, ev.pos[2]], 0, 'shells')]);
-  }
+  if (type === 'foreman') dropCrate(s, ev.pos, 'scattergun'); // B3: his crate falls where he does
   s.director = onEnemyRemoved(s.director, ev.id);
+}
+
+const gunKey = (gun) => (gun === 'lever' ? 'lever' : 'buck');
+
+// B3: one long gun at a time. The same gun adds rounds, another replaces it.
+function giveGun(s, gun, n, events) {
+  const key = gunKey(gun), have = s.player.weapon === gun ? s.player[key] || 0 : 0;
+  s.player = { ...s.player, buck: 0, lever: 0, [key]: have + n, weapon: gun };
+  events.push({ type: 'gunTaken', gun, n, total: have + n });
+}
+// Loose rounds (a clean stop, a secret) go to the gun in hand, or bring a shotgun.
+function addRounds(s, n, events, type) {
+  const gun = s.player.weapon === 'lever' && s.player.lever > 0 ? 'lever' : 'scattergun';
+  const key = gunKey(gun);
+  s.player = { ...s.player, [key]: (s.player[key] || 0) + n, weapon: gun };
+  events.push({ type, gun, n });
+}
+function gunSpent(s, gun, events) {
+  if (s.player[gunKey(gun)] > 0) return;
+  s.player = { ...s.player, weapon: 'revolver', ammo: 6 };
+  events.push({ type: 'gunEmpty', gun });
+}
+function dropCrate(s, pos, gun) {
+  s.projectiles = s.projectiles.concat([{ ...makeDrop(s.nextId++, [pos[0], pos[1] + 0.25, pos[2]], 0, 'crate'), crate: gun }]);
 }
 
 /** Claw / moth damage. Returns true only if the oil actually went down. */
@@ -258,12 +293,39 @@ function applyDamage(s, amount, id) {
   return true;
 }
 
-/** The lamplighter got through. */
-function escortSaved(s, id, events) {
-  s.player = addOil(s.player, ESCORT_OIL);
-  s.score = { ...s.score, score: s.score.score + ESCORT_PTS };
-  s.lampKept = true;
-  events.push({ type: 'escortSaved', id });
+// B3/B9: what a saved Lamplighter sets down, where it is plain.
+function crateFrom(s, e) {
+  if (!e.def?.crate) return;
+  const at = e.def.path?.[1] || e.pos, pp = playerPos(s); // toward the cart
+  const spot = [pp[0] + (at[0] - pp[0]) * 0.6, at[1] + 0.1, pp[2] + (at[2] - pp[2]) * 0.6];
+  if (e.def.crate !== 'oil') dropCrate(s, spot, e.def.crate);
+  else s.projectiles = s.projectiles.concat([makeDrop(s.nextId++, [spot[0], spot[1] + 0.25, spot[2]], ESCORT_OIL)]);
+}
+
+/** He is safe: an escort pays oil and points; anyone with a gift sets it down and says his line. */
+function lampSaved(s, e, events) {
+  if (e.def?.escort) {
+    s.player = addOil(s.player, ESCORT_OIL);
+    s.score = { ...s.score, score: s.score.score + ESCORT_PTS };
+    s.lampKept = true;
+    events.push({ type: 'escortSaved', id: e.id });
+  }
+  crateFrom(s, e);
+  events.push({ type: 'lampGift', id: e.id, gift: e.def?.crate || null });
+}
+
+/** The stop is over: he gives where he stands. */
+function handOver(s, events) {
+  for (const e of s.enemies.filter((x) => onHisWay(x) && (x.def?.crate || x.def?.escort))) {
+    s.enemies = s.enemies.map((x) => (x.id === e.id ? { ...x, state: 'gift', t: 0 } : x));
+    lampSaved(s, e, events);
+  }
+}
+
+/** B9: his lamp is out (`by` you or them). He will be a Hollow, and the stop waits for it. */
+function lampOut(s, id, by, events) {
+  s.director = { ...s.director, alive: [...s.director.alive, id + '-dark'] };
+  events.push({ type: 'lampOut', id, by });
 }
 
 /** Multiplier climbed: refill and say so. Fell back to 1: say it broke. */
@@ -281,7 +343,7 @@ function gradeEnd(s, events, timedOut) {
   if (!st) return;
   s.stopStats = null;
   const grade = gradeStop({
-    time: s.boss ? st.clock * 0.75 : s.t - st.t0, clock: st.clock,
+    time: s.boss ? st.clock * 0.75 : (st.tCleared ?? s.t) - st.t0, clock: st.clock,
     shots: s.score.shots - st.shots, hits: s.score.hits - st.hits, damage: st.damage, timedOut,
   });
   s.grades = (s.grades || []).concat(grade);
@@ -289,8 +351,7 @@ function gradeEnd(s, events, timedOut) {
     s.streak = r.streak; events.push(...r.events); if (r.bonus) s.score = { ...s.score, score: s.score.score + r.bonus }; }
   events.push({ type: 'stopGrade', grade, index: st.index });
   if (grade === 'S') {
-    s.player = { ...s.player, buck: (s.player.buck || 0) + S_SHELLS, weapon: 'scattergun' };
-    events.push({ type: 'shells' });
+    addRounds(s, S_SHELLS, events, 'cleanWork');
   }
 }
 
@@ -562,12 +623,16 @@ export function updateGame(g, dt, input) {
         radius: b.radius || 0,
       })) : [];
       s.phase = 'stop';
+      s.projectiles = s.projectiles.filter((p) => !p.crate); // a crate left behind is gone
       s.pieces = (stop?.events || []).map(makeEvent);
       s.counts = [];
       s.innocentShot = false;
       for (const d of stop?.countdowns || []) { const r = startCountdown({ ...makeCountdown(d), dmg: d.dmg || 0, reward: d.reward || 0 }); s.counts.push(r.countdown); events.push(...r.events); }
       s.stopStats = { index, t0: s.t, clock: (stop && stop.clock) || 60, shots: s.score.shots, hits: s.score.hits, damage: 0, pts0: s.score.score };
-      for (const x of stop?.finds || []) s.projectiles = s.projectiles.concat([{ ...makeDrop(x.id, x.pos, 0, 'find'), find: x }]);
+      for (const x of stop?.finds || []) {
+        const gun = String(x.id).startsWith('pickup-') ? (x.kind === 'ammo' ? 'scattergun' : x.kind === 'lever' ? 'lever' : null) : null;
+        s.projectiles = s.projectiles.concat([{ ...makeDrop(x.id, x.pos, 0, 'find'), find: x, ...(gun && { crate: gun }) }]);
+      }
       if (stop && stop.boss) { s.boss = makeBoss(stop.boss.pos, s.rng); s.weak = makeWeak(); } // claude: boss stop
       events.push({ type: 'stopStart', index, boss: !!(stop && stop.boss) });
     } else if (s.rider.state === 'done') {
@@ -590,17 +655,26 @@ export function updateGame(g, dt, input) {
     updatePieces(s, simDt, events);
     updateCounts(s, simDt, events);
     if (s.zones.some((z) => z.until && z.until <= s.t)) s.zones = s.zones.filter((z) => !z.until || z.until > s.t);
-    if (!bossAlive && stopCleared(s.director) && s.director.t >= (s.level.stops?.[s.rider.stopIndex]?.calm || 0) && !(s.pieces || []).some(blocksClear) && !(s.counts || []).some((c) => c.state === 'active')) {
+    // B3/B9: a cleared stop waits a moment for the gift: for him to reach his spot, to give, and for the crate
+    let waiting = false;
+    if (!bossAlive && stopCleared(s.director)) {
+      if (s.stopStats) s.stopStats = { ...s.stopStats, tCleared: s.stopStats.tCleared ?? s.t };
+      const since = s.t - (s.stopStats?.tCleared ?? s.t);
+      const walking = s.director.pending.some((d) => d.type === 'lamplighter' && d.crate)
+        || s.enemies.some((e) => onHisWay(e) && e.def?.crate && !e.def.escort);
+      if (!walking || since >= GIFT_WAIT) handOver(s, events);
+      waiting = (walking && since < GIFT_WAIT) || s.enemies.some((e) => e.alive && e.state === 'gift')
+        || (s.projectiles.some((p) => p.crate) && since < CRATE_WAIT);
+    }
+    if (!waiting && !bossAlive && stopCleared(s.director) && s.director.t >= (s.level.stops?.[s.rider.stopIndex]?.calm || 0) && !(s.pieces || []).some(blocksClear) && !(s.counts || []).some((c) => c.state === 'active')) {
       s.score = onStopClear(s.score, s.boss ? 0 : s.director.timeLeft, s.player.oil); // claude: boss clock is nominal
       s.phase = 'clearing';
       s.clearT = CLEAR_TIME;
       s.slowmo = CLEAR_SLOWMO;
       events.push({ type: 'stopClear', timeLeft: s.director.timeLeft });
       if (s.level.stops?.[s.rider.stopIndex]?.keepLamp === 'clean' && !s.innocentShot) s.lampKept = true; // E4: chapel, none of the three shot
-      const ward = wardOf(s.enemies); // still walking, but nothing left to stop him
-      if (ward) { escortSaved(s, ward.id, events); removeEnemy(s, ward.id); }
       gradeEnd(s, events, false);
-    } else if (!s.boss && stopTimedOut(s.director)) {
+    } else if (!s.boss && !waiting && stopTimedOut(s.director)) {
       s.player = { ...s.player, oil: Math.max(0, s.player.oil - TIMEOUT_PENALTY) };
       for (const e of s.enemies) {
         events.push({ type: 'dispel', id: e.id });
@@ -655,7 +729,8 @@ export function updateGame(g, dt, input) {
       playerPos: pp,
       inView: (p) => inView(input && input.view, pp, p),
       // P4: the picture minus 5 degrees at each edge; only when the caller gives a view (no view = no rule, as in the old tests)
-      slots: input && input.view ? { n: s.enemies.filter(isBusy).length } : null,
+      slots: input && input.view ? { n: s.enemies.filter(isBusy).length, taken: new Set(s.enemies.filter(isBusy).map((e) => e.slot)) } : null,
+      strike: input && input.view ? strikeView(s, pp, input.view) : null, // B5
       inFront: !(input && input.view) ? null : (p) => inView({ ...input.view, half: Math.max(0.05, input.view.half - 0.087) }, pp, p),
       front: input && input.view ? input.view.fwd : null,
       isLit: (p) => isLit(p, litContext(s)),
@@ -665,6 +740,7 @@ export function updateGame(g, dt, input) {
     };
     const kept = [];
     let ward = wardOf(s.enemies), lost = null;
+    world.lamps = s.enemies.filter(lampLit).map((e) => e.pos);
     for (let e of s.enemies) {
       if (!e.alive || e.chaser) { // chasers are moved by updateChase
         kept.push(e);
@@ -677,13 +753,20 @@ export function updateGame(g, dt, input) {
       if (struck.lost) { lost = ward.id; ward = null; }
       for (const ev of struck.events) {
         if (hidden && (ev.type === 'claw' || ev.type === 'mothHit' || ev.type === 'spit')) continue; // swung at nothing
+        if (ev.type === 'claw' && lampAt(e.pos, world.lamps)) continue; // B9: nobody strikes from inside his light
         events.push(ev);
         if (ev.type === 'escortLost') applyDamage(s, ev.dmg, ev.id);
-        else if (ev.type === 'vanished' && e.def?.escort) escortSaved(s, e.id, events);
+        else if (ev.type === 'lampReady') lampSaved(s, e, events);
+        else if (ev.type === 'lampTurn') {
+          kept.push(spawnEnemy(e.id + '-dark', 'hollow', { pos: [...e.pos], groundY: e.def.groundY }));
+          events.push({ type: 'spawn', id: e.id + '-dark', enemyType: 'hollow' });
+        }
         if (ev.type === 'claw' || ev.type === 'mothHit') {
-          if (applyDamage(s, ev.dmg || 0, ev.id)) {
+          // a grab keeps its price (12-14) in chapters that soften the common blow
+          const keep = e.type === 'grabber' ? Math.max(1, 0.9 / (s.level.dmgScale ?? 1)) : 1;
+          if (applyDamage(s, (ev.dmg || 0) * keep, ev.id)) {
             events.push({ type: 'playerHit', dmg: Math.round(s.lastHit), by: ev.id });
-            if (e.type === 'grabber' && s.player.buck > 0) { s.player = { ...s.player, buck: 0 }; events.push({ type: 'shellsRipped' }); } // P7: the grab takes the special shells
+            if (e.type === 'grabber' && s.player.buck > 0) { s.player = { ...s.player, buck: 0, weapon: 'revolver', ammo: 6 }; events.push({ type: 'shellsRipped' }); } // P7: the grab takes the special shells
           }
         } else if (ev.type === 'spit') {
           s.projectiles = s.projectiles.concat([makeSpit(s.nextId++, ev.from, playerPos(s))]);
@@ -692,7 +775,8 @@ export function updateGame(g, dt, input) {
       if (res.enemy.alive) kept.push(res.enemy);
       else removeEnemy(s, res.enemy.id);
     }
-    s.enemies = separate(lost ? kept.filter((x) => x.id !== lost) : kept, // nobody stands inside anybody
+    if (lost) lampOut(s, lost, 'them', events);
+    s.enemies = separate(lost ? kept.map((x) => (x.id === lost ? { ...x, state: 'snuffed', t: 0 } : x)) : kept, // nobody stands inside anybody
       { dt: simDt, player: pp, free: (x, z) => isFree(layout, x, z, 0.3) });
   }
 
@@ -854,7 +938,7 @@ function shot(g, hit, aim) {
         s.score = onInnocent(s.score);
         s.innocentShot = true; // E4
         s.player = { ...s.player, oil: Math.max(0, s.player.oil - INNOCENT_OIL) };
-        removeEnemy(s, e.id);
+        lampOut(s, e.id, 'you', events);
       }
     }
     return { game: s, events };
@@ -865,16 +949,17 @@ function shot(g, hit, aim) {
     s.projectiles = res.list;
     for (const ev of res.events) {
       events.push(ev);
-      if (ev.type === 'shells') {
-        s.player = { ...s.player, buck: (s.player.buck || 0) + ev.amount, weapon: 'scattergun' };
+      if (ev.type === 'crate') {
+        giveGun(s, ev.gun, CRATE_ROUNDS, events);
         s.score = onPickup(s.score);
       }
       if (ev.type === 'find') {
         if (!String(ev.id).startsWith('pickup-')) { s.finds = (s.finds || 0) + 1; s.secretsDone = [...(s.secretsDone || []), ev.id]; } // a pickup is not a find
         s.score = onHit(onPickup(s.score));
         if (ev.reward === 'oil') s.player = addOil(s.player, FIND_OIL);
-        else if (ev.reward === 'ammo') { s.player = { ...s.player, buck: (s.player.buck || 0) + FIND_SHELLS, weapon: 'scattergun' }; events.push({ type: 'shells' }); }
-        else if (ev.reward === 'lever') { s.player = { ...s.player, lever: (s.player.lever || 0) + FIND_LEVER, weapon: 'lever' }; events.push({ type: 'leverFound' }); }
+        else if (ev.reward === 'ammo' && String(ev.id).startsWith('pickup-')) giveGun(s, 'scattergun', CRATE_ROUNDS, events);
+        else if (ev.reward === 'ammo') addRounds(s, FIND_SHELLS, events, 'looseRounds');
+        else if (ev.reward === 'lever') giveGun(s, 'lever', CRATE_ROUNDS, events);
         else if (ev.reward === 'score') s.score = { ...s.score, score: s.score.score + FIND_PTS };
       }
       if (ev.type === 'oil') {
@@ -1001,6 +1086,13 @@ function shot(g, hit, aim) {
   return { game: s, events };
 }
 
+// B3: a long gun's trigger on a crate (or loose shells) takes it: no round spent, and what it gave is kept.
+const givesGun = (g, h) => h?.kind === 'projectile' && g.projectiles.some((p) => p.id === h.id && (p.crate || p.find?.kind === 'ammo'));
+function takeWith(g, hit, mark, cooldown) {
+  const p = g.player, r = fire({ ...g, player: { ...p, ammo: 6, cooldown: 0 } }, hit);
+  return { game: { ...r.game, player: { ...r.game.player, ammo: p.ammo, cooldown } }, events: r.events.map((e) => (e.type === 'shot' ? { ...e, [mark]: true } : e)) };
+}
+
 // claude: buckshot. One trigger pull, several pellet hits (from main.js's spread raycasts).
 // Each enemy struck takes 2 hits; uses buck (no reload), never the revolver's rounds.
 export function fireSpread(g, hits, aims = []) {
@@ -1008,12 +1100,14 @@ export function fireSpread(g, hits, aims = []) {
   const first = hits.findIndex(Boolean);
   if (!(p.buck > 0)) return fire(g, hits[first] || null, aims[first]);
   if (p.dead || p.duck > 0 || p.cooldown > 0) return { game: g, events: [] };
-  let s = { ...g, player: { ...p, buck: p.buck - 1, cooldown: 0.35, weapon: p.buck > 1 ? p.weapon : 'revolver' } };
+  const box = hits.find((h) => givesGun(g, h)); // a stray pellet on a crate does not steal a shot meant for an enemy
+  if (box && (givesGun(g, hits[0]) || !hits.some((h) => h?.kind === 'enemy'))) return takeWith(g, box, 'buck', 0.35);
+  let s = { ...g, player: { ...p, buck: p.buck - 1, cooldown: 0.35 } };
   const events = [{ type: 'shot', buck: true }];
   const seen = new Set();
   let struck = 0;
   for (const [n, h] of hits.entries()) {
-    if (!h) continue;
+    if (!h || givesGun(g, h)) continue;
     const key = h.kind + ':' + h.id;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -1028,42 +1122,34 @@ export function fireSpread(g, hits, aims = []) {
     }
   }
   if (!struck) { s.score = onMiss(s.score); events.push({ type: 'miss' }); comboEvents(g, s, events); }
+  gunSpent(s, 'scattergun', events);
   return { game: s, events };
-}
-
-// Weapon choice: swapped only while ducked, and only to one you carry. Shells pick the scattergun, a lever find the rifle.
-export function setWeapon(g, name) {
-  const p = g.player;
-  const has = { revolver: true, scattergun: (p.buck || 0) > 0, lever: (p.lever || 0) > 0 };
-  if (p.duck < 0.5 || p.dead || !has[name] || (p.weapon || 'revolver') === name) return g;
-  return { ...g, player: { ...p, weapon: name } };
-}
-export function cycleWeapon(g) {
-  const order = ['revolver', 'scattergun', 'lever'], i = order.indexOf(g.player.weapon || 'revolver');
-  for (let k = 1; k <= 3; k++) { const r = setWeapon(g, order[(i + k) % 3]); if (r !== g) return r; }
-  return g;
 }
 
 // Lever rifle: slow, one round, goes through the target and the next (each enemy struck takes 2 hits). Uses lever rounds only.
 export function fireLever(g, hit, aim) {
   const p = g.player;
-  if (!(p.lever > 0)) return fire(g, hit, aim);
+  if (!(p.lever > 0)) return fire(g, [hit].flat()[0] || null, aim);
   if (p.dead || p.duck > 0 || p.cooldown > 0) return { game: g, events: [] };
+  if (givesGun(g, [hit].flat()[0])) return takeWith(g, [hit].flat()[0], 'lever', 0.7);
   let s = { ...g, player: { ...p, lever: p.lever - 1, cooldown: 0.7 } };
   const events = [{ type: 'shot', lever: true }];
   let struck = 0;
-  if (hit) {
-    const times = hit.kind === 'enemy' ? 2 : 1;
+  const seen = new Set();
+  for (const h of [hit].flat()) { // B3: the round goes through everything standing in its line
+    if (!h || seen.has(h.id)) continue;
+    seen.add(h.id);
+    const times = h.kind === 'enemy' ? 2 : 1;
     for (let k = 0; k < times; k++) {
-      if (hit.kind === 'enemy' && !s.enemies.some((e) => e.id === hit.id && e.alive)) break;
+      if (h.kind === 'enemy' && !s.enemies.some((e) => e.id === h.id && e.alive)) break;
       const keep = s.player;
-      const r = fire({ ...s, player: { ...keep, ammo: 6, cooldown: 0, duck: 0 } }, hit, aim);
+      const r = fire({ ...s, player: { ...keep, ammo: 6, cooldown: 0, duck: 0 } }, h, aim);
       s = { ...r.game, player: { ...keep, oil: r.game.player.oil } };
       for (const ev of r.events) if (ev.type !== 'shot' && ev.type !== 'miss') events.push(ev);
       struck++;
     }
   }
   if (!struck) { s.score = onMiss(s.score); events.push({ type: 'miss' }); comboEvents(g, s, events); }
-  if (!(s.player.lever > 0) && s.player.weapon === 'lever') s.player = { ...s.player, weapon: 'revolver' };
+  gunSpent(s, 'lever', events);
   return { game: s, events };
 }

@@ -15,8 +15,8 @@ export default {
   outdoor: false,
   dark: [0.6, 0.85], // 0 open sky .. 1 the deep: shorter light, faster burn
   speed: 4.3,
-  drops: [0.4, 1, 1.8], // F2: oil comes by need
-  dmgScale: 2,
+  drops: [0.5, 1.2, 1.8], // F2: oil comes by need
+  dmgScale: 1.6, // B6: blows come sooner
 
   track: [
     // 0 the sluice: a wheel chained open, a boot on the step

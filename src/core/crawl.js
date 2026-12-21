@@ -13,7 +13,8 @@ const draw = (c, k) => mulberry32(c.seed + k * 7919)();
 
 export const CRAWL = {
   speed: 4, runMin: 2, runMax: 4, stopMin: 0.3, stopMax: 0.6,
-  dropFrom: 6, dropTo: 4, tell: 0.5, wallSpeed: 5, fall: 9, stun: 1, side: 0.8,
+  dropFrom: 6, dropTo: 4, maxAge: 1.15, // B5: in the game it is on the floor within 2.5 s of appearing
+  tell: 0.5, wallSpeed: 5, fall: 9, stun: 1, side: 0.8,
 };
 
 export function makeCrawl(def) {
@@ -21,18 +22,21 @@ export function makeCrawl(def) {
   return {
     state: 'stop', surface: 'ceiling', up: [0, -1, 0],
     pos: [p[0], 0, p[2]], t: 0, seed: def.seed | 0, n: 0,
-    runLeft: 0, stopLeft: CRAWL.stopMin,
+    runLeft: 0, stopLeft: CRAWL.stopMin, age: 0, dustT: 0,
     mode: draw({ seed: def.seed | 0, n: 0 }, 0) < 0.5 ? 'drop' : 'wall',
     dir: 1, stun: 0,
   };
 }
 
-export function updateCrawl(c, dt, { target, ceilingY }) {
+export function updateCrawl(c, dt, { target, ceilingY, maxAge = Infinity }) {
   if (c.state === 'dead' || c.state === 'leap') return { crawl: c, events: [] };
   const ev = [];
   const pos = [c.pos[0], c.pos[1], c.pos[2]];
   let { state, surface, up, t, n, runLeft, stopLeft, dir, stun } = c;
   t += dt;
+  const age = (c.age || 0) + dt;
+  let dustT = (c.dustT || 0) - dt;
+  if (maxAge < Infinity && dustT <= 0 && surface === 'ceiling' && state !== 'fall') { dustT = 0.35; ev.push({ type: 'crawlDust' }); } // grit and a scrape under it
 
   if (surface === 'ceiling' && state !== 'fall') pos[1] = ceilingY;
 
@@ -64,7 +68,7 @@ export function updateCrawl(c, dt, { target, ceilingY }) {
     }
   }
 
-  if (state === 'ceilingNoop') { /* never */ }
+  if (surface === 'ceiling' && (state === 'stop' || state === 'run') && age >= maxAge) { state = 'tell'; t = 0; ev.push({ type: 'crawlTell' }); } // lingered long enough: it comes down
 
   if (state === 'tell' && t >= CRAWL.tell) { state = 'fall'; ev.push({ type: 'crawlDrop' }); }
 
@@ -85,7 +89,7 @@ export function updateCrawl(c, dt, { target, ceilingY }) {
     }
   }
 
-  return { crawl: { state, surface, up, pos, t, seed: c.seed, n, runLeft, stopLeft, mode: c.mode, dir, stun }, events: ev };
+  return { crawl: { state, surface, up, pos, t, seed: c.seed, n, runLeft, stopLeft, mode: c.mode, dir, stun, age, dustT }, events: ev };
 }
 
 export function shootCrawl(c) {

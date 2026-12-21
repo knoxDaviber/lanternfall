@@ -5,12 +5,11 @@ export const BTN = 64, GAP = 16, ASSIST_DEG = 3;
 /** Screen pixels to normalised device coords (-1..1, y up). */
 export const tapToNdc = (x, y, w, h) => [(x / w) * 2 - 1, 1 - (y / h) * 2];
 
-/** Button rectangles for a w x h screen: duck bottom left, flare above swap bottom right, pause top left. */
+/** Button rectangles for a w x h screen: duck bottom left, flare bottom right, pause top left. */
 export function layout(w, h) {
   return [
     { id: 'duck', x: GAP, y: h - GAP - BTN, label: 'DUCK' },
-    { id: 'swap', x: w - GAP - BTN, y: h - GAP - BTN, label: 'SWAP' },
-    { id: 'flare', x: w - GAP - BTN, y: h - 2 * (GAP + BTN), label: 'FLARE' },
+    { id: 'flare', x: w - GAP - BTN, y: h - GAP - BTN, label: 'FLARE' },
     { id: 'pause', x: GAP, y: GAP, label: 'II' },
   ].map((b) => ({ ...b, w: BTN, h: BTN }));
 }
@@ -80,7 +79,6 @@ export function install(ctx) {
     if (flow.paused) return;
     if (b === 'duck') { held.set(e.pointerId, 'duck'); input.duckTouch = true; els.duck.style.opacity = 1; return; }
     if (b === 'flare') return flow.wantFlare();
-    if (b === 'swap') return flow.swapWeapon(null);
     const [x, y] = assist(e.clientX, e.clientY);
     flow.setAim(x, y); shooter.shoot();
   });

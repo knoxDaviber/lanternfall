@@ -196,7 +196,15 @@ export function buildSkinned(kind, deps, id) {
     mouth.position.set(0, -0.01, 0.13); mouth.material.opacity = 0; mouth.scale.setScalar(0.01);
     head.add(mouth); mats.push(mouth.material);
   }
-  const anim = { kind: 'skinned', lamp, K, skins, mouth, state: null, model, mixer, act, cur: null, hold: 0, ticT: 2 + rnd() * 4, rnd, limp: rnd() < 0.5 ? 1 : -1,
+  // B9: red eyes for when his lamp is put out (hidden till then), and the arm that holds it up
+  let man = null;
+  if (kind === 'lamplighter' && head) {
+    const red = deps.eyeMat(); red.color.setRGB(6, 0.25, 0.1);
+    const turned = deps.eyePair(head, red, 0.105, 0.075, 0.032);
+    for (const e of turned) { e.visible = false; e.scale.setScalar(1.6); if (e.children[0]) e.children[0].scale.setScalar(0.09); }
+    man = { eyes: turned, arm: bone('upperarmR'), k: 0, base: null };
+  }
+  const anim = { kind: 'skinned', man, lamp, K, skins, mouth, state: null, model, mixer, act, cur: null, hold: 0, ticT: 2 + rnd() * 4, rnd, limp: rnd() < 0.5 ? 1 : -1,
     // no two alike: own phase in the stride, a personal lean and head cant laid over every clip
     phase: rnd(), chest: bone('chest'), head: bone('head'),
     lean: new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.3) * 0.2, (rnd() - 0.5) * 0.15, (rnd() - 0.5) * 0.18)),
@@ -283,6 +291,31 @@ export function animateSkinned(a, enemy, dt) {
 function restore(A) {
   if (A.chest && A.chestBase) A.chest.quaternion.copy(A.chestBase);
   if (A.head && A.headBase) A.head.quaternion.copy(A.headBase);
+  if (A.man?.base) A.man.arm.quaternion.copy(A.man.base);
+}
+
+const _pq = new THREE.Quaternion(), _rq = new THREE.Quaternion(), _axis = new THREE.Vector3();
+const GREY = new THREE.Color(0.16, 0.16, 0.17);
+/** B9, after animateSkinned: the lamp held high and warm; out, he is grey with red eyes. */
+export function lamplighterLook(a, enemy, dt) {
+  const A = a.anim, M = A.man, L = A.lamp;
+  if (!M || !L) return;
+  const out = enemy.state === 'snuffed', t = a.animT + a.phase;
+  const fl = 0.9 + Math.sin(t * 17) * 0.07 + Math.sin(t * 6.3) * 0.04;
+  L.light.intensity = out ? 0 : 7 * fl;
+  L.glow.material.opacity = out ? 0 : 0.95 * fl;
+  L.glow.scale.setScalar(enemy.state === 'gift' ? 0.75 : 0.55);
+  if (L.mat) { L.mat.emissiveIntensity = out ? 0 : 1.6; L.mat.color.setScalar(out ? 0.15 : 1); }
+  for (const e of M.eyes) e.visible = out;
+  if (out) for (const m of a.mats) { m.color.copy(GREY); m.opacity = 0.95; if (m.emissive) m.emissiveIntensity = 0; }
+  // the arm: up a little on the road, high and toward the cart as he gives, dropped when the lamp is out
+  M.k += ((out ? 0 : enemy.state === 'gift' ? 1.9 : 1.1) - M.k) * Math.min(1, dt * 5);
+  if (!M.arm) return;
+  a.group.updateMatrixWorld(true);
+  _axis.set(1, 0, 0).applyQuaternion(a.group.getWorldQuaternion(_rq));
+  M.arm.parent.getWorldQuaternion(_pq);
+  M.base = (M.base || new THREE.Quaternion()).copy(M.arm.quaternion);
+  M.arm.quaternion.premultiply(_pq).premultiply(_rq.setFromAxisAngle(_axis, -M.k)).premultiply(_pq.invert());
 }
 
 const _q = new THREE.Quaternion(), _e = new THREE.Euler();

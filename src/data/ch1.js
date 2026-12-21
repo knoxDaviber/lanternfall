@@ -30,7 +30,8 @@ export default {
   set: 'town',
   outdoor: true,
   flank: 1,
-  dmgScale: 0.9,
+  drops: [1.3, 1.8, 1.8], // B6
+  dmgScale: 0.6, // B6: blows come sooner and oftener, so each costs less
   dropScale: 0.5,
   speed: 4.5,
 
@@ -179,8 +180,8 @@ export default {
       len: 20, turn: 0, climb: 0,
       stop: {
         clock: 20,
-        frame: 'side', intent: 'nothing attacks for 15 s',
-        look: [-10, 1.5, 4],
+        frame: 'side', intent: 'one comes up the lane at once',
+        look: [-5, 1.5, 9],
         spawns: [
           { type: 'hollow', at: [0, 0, 32], delay: 0, count: 1 },
         ],
@@ -228,13 +229,13 @@ export default {
       len: 34, turn: -10, climb: 0.5,
       stop: {
         clock: 30,
-        frame: 'far', intent: 'one Hollow a long way off, walking: let it come',
+        frame: 'far', intent: 'three from a long way off, running in turns',
         look: [0, 1.5, 22],
         spawns: [
-          { type: 'hollow', at: [0, 0, 34], delay: 0, count: 1 },
+          { type: 'hollow', at: [0, 0, 34], delay: 0, count: 3, stagger: 1.6, spread: [1.5, 0, 0] },
         ],
         alt: { spawns: [
-          { type: 'hollow', at: [-3, 0, 30], delay: 2, count: 1 },
+          { type: 'hollow', at: [-3, 0, 30], delay: 2, count: 3, stagger: 1.6, spread: [3, 0, 0] },
         ] },
       },
     },

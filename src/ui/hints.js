@@ -11,8 +11,7 @@ const TEXT = {
   moth: 'Moths eat the light. Flare the lamp with Q.',
   foreman: 'The foreman carries a lamp of his own. Break it and he will come for you.',
   boss: 'She is lit from within. Light her hearts and shoot.',
-  shells: 'A tin of buckshot. Shoot it, and the next eight shots spread.',
-  shade: 'Shades cannot be hurt in the dark. Keep them in the light, then shoot.',
+  crate: 'A gun crate. Shoot it: the gun is yours until it is empty.',
   seared: 'Your light burns them. Where it smokes, it is slow.',
   frozen: 'The light has it fast. Shoot now.',
 };
@@ -24,9 +23,8 @@ export function createHints(root) {
   root.appendChild(el);
   let timer = 0;
   const queue = [];
-  let armedFirst = false;
 
-  // P6: "oil" lessons stay up while the thing is there to shoot (max 12 s), then go; they never queue behind other hints.
+  // P6: the brazier lesson stays up while the thing is there to shoot (max 12 s), then go; they never queue behind other hints.
   let stuck = null, stuckT = 0;
   function stick(id, on) {
     if (stuck === id) {
@@ -38,7 +36,7 @@ export function createHints(root) {
     }
   }
   function show(id) {
-    if (seen.has(id) || id === 'drop' || id === 'brazier') return;
+    if (seen.has(id) || id === 'brazier' || !TEXT[id]) return;
     seen.add(id);
     if (id === 'beam' || id === 'spit') { // urgent: jumps the queue and replaces what is showing
       stuck = null; queue.length = 0; clearTimeout(timer);
@@ -62,23 +60,18 @@ export function createHints(root) {
   return {
     onEvent(ev) {
       if (ev.type === 'beamWarn') show('beam');
-      else if (ev.type === 'stopStart') { if (ev.boss) show('boss'); else armedFirst = true; } // 'first' waits until there is something to shoot
+      else if (ev.type === 'stopStart') { if (ev.boss) show('boss'); }
       else if (ev.type === 'spit') show('spit');
       else if (ev.type === 'caught') show(ev.kind === 'frozen' ? 'frozen' : 'seared');
-      else if (ev.type === 'spawn' && ev.enemyType === 'lamplighter') show('ghost');
       else if (ev.type === 'spawn' && ev.enemyType === 'moth') show('moth');
       else if (ev.type === 'spawn' && ev.enemyType === 'foreman') show('foreman');
-      else if (ev.type === 'spawn' && ev.enemyType === 'shade') show('shade');
     },
     update(game) {
-      if (armedFirst && game.enemies.some((e) => e.alive)) { armedFirst = false; show('first'); }
       if (game.player.ammo === 0) show('empty');
       if (game.enemies.some((e) => e.alive) && game.player.dark > 0.25) show('shutter');
-      const drop = game.projectiles.some((p) => p.kind === 'drop' && p.item === 'oil' && p.alive);
-      stick('drop', drop);
       stick('brazier', game.phase === 'stop' && !!(game.braziers && game.braziers.length));
       if (game.player.oil > 0 && game.player.oil < 25) show('gutter');
-      if (game.projectiles.some((p) => p.item === 'shells')) show('shells');
+      if (game.projectiles.some((p) => p.crate)) show('crate');
     },
     seen: (id) => seen.has(id),
     reset() { seen.clear(); localStorage.removeItem(KEY); },

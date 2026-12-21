@@ -26,7 +26,7 @@ function radiusOf(e) {
 
 function isMovable(e) {
   if (e.type === 'wailer') return e.idle > 6; // only once it is creeping in (FAR_PATIENCE, enemies.js)
-  return e.state === 'approach';
+  return e.state === 'approach' && e.why !== 'leap'; // a leap goes over the others
 }
 
 function posOf(e) {
