@@ -21,10 +21,12 @@
 //   * Stop u is the polyline approximation of arc length:
 //       u = (cumulative chord distance to the stop point) / (total chord length).
 
-import { add, dist, len, norm, scale, sub } from './vec.js';
+import { add, dist, dot, len, norm, scale, sub } from './vec.js';
 import { makeRail } from './rail.js';
-import { isPass, aimLook, levelLook } from './goals.js';
+import { isPass, aimLook, levelLook, aimed } from './goals.js';
 import { placeSecret, windowMetres } from './secrets.js';
+import { NAVE } from './nave.js';
+import { gunLook } from './gunclear.js';
 import { placeBoard, placeLitter } from './boards.js';
 import { ENEMY_TYPES, HOLLOW_RUN } from './enemies.js';
 import { floorAt, fixSpawn, isFree, segmentBlocked, pullToTrack } from './layout.js';
@@ -224,7 +226,15 @@ function addEntry(out, s, j, origin, ahead, layout, track, doors) {
   if (!layout.halfWidth && ['hollow', 'shade', 'foreman'].includes(out.type) && !(out.path || s.prey || s.escort || s.safe || num(s.at && s.at[1]))) {
     // open set (chapel, cavern): no walls, so it walks in out of the dark beyond its spot
     const d = norm([out.pos[0] - origin[0], 0, out.pos[2] - origin[2]]);
-    const from = add(out.pos, scale(d, OPEN_ENTRY)), mouth = add(out.pos, scale(d, 0.5));
+    let from = add(out.pos, scale(d, OPEN_ENTRY)), mouth = add(out.pos, scale(d, 0.5));
+    if (layout.nave) { // C2: the chapel has walls, so it comes down the nave, not out of the side
+      const here = alongTrack(track.points, track.index, 0), off = sub(out.pos, origin);
+      const right = norm(cross(here.dir, UP)), lat = Math.max(-9, Math.min(9, dot(off, right)));
+      const far = alongTrack(track.points, track.index, Math.max(0, dot(off, here.dir)) + OPEN_ENTRY);
+      const q = add(far.pos, scale(norm(cross(far.dir, UP)), lat));
+      from = [q[0], out.pos[1], q[2]];
+      mouth = add(out.pos, scale(norm(sub(from, out.pos)), 0.5));
+    }
     out.entry = [from, mouth];
     const walk = out.type === 'hollow' ? HOLLOW_RUN.mid : (ENEMY_TYPES[out.type].speed || 1) * 0.55;
     out.delay = Math.max(0, out.delay - (OPEN_ENTRY + 0.5) / walk);
@@ -342,7 +352,7 @@ export function compileChapter(def, { variant = 0 } = {}) {
   // the ground carries on past the last rail point, so a stop at the very end still has room ahead
   const tail = points.at(-1);
   const beyond = add(tail, scale(frameAt(points, points.length - 1).ahead, 60));
-  const layout = { floor: [...points, beyond], blockers: [], doors: [], halfWidth: HALF_WIDTH[def.set] || 0, ceiling: CEILING[def.set] || 0 };
+  const layout = { floor: [...points, beyond], blockers: [], doors: [], halfWidth: HALF_WIDTH[def.set] || 0, ceiling: CEILING[def.set] || 0, ...(def.set === 'chapel' ? { nave: NAVE.inside } : {}) };
   const stops = [];
   let lastU = -1;
   for (const sp of stopPoints) {
@@ -379,6 +389,7 @@ export function compileChapter(def, { variant = 0 } = {}) {
     stop.lookAt = levelLook(frame.origin, stop.lookAt);
     if (sdef.frame) stop.frame = sdef.frame;
     if (sdef.intent) stop.intent = sdef.intent;
+    if (sdef.gate) stop.gate = true; // C5
     if (sdef.hold) stop.hold = true; // P5: spawns keep their authored times
     const braziers = compileBraziers(sdef.braziers, frame.origin, frame.ahead, layout.halfWidth);
     if (braziers) stop.braziers = braziers;
@@ -437,6 +448,7 @@ export function compileChapter(def, { variant = 0 } = {}) {
     if (sdef.pursuer) stop.pursuer = { ...sdef.pursuer };
     if (sdef.boss) stop.boss = { pos: localToWorld(frame.origin, frame.ahead, sdef.boss.at || [0, 0, 14]) };
     stop.lookAt = aimLook(frame.origin, stop); // B7: the view only leaves the rail toward something that is there
+    if (!stop.pass && !stop.boss && !stop.runaway) stop.lookAt = gunLook(frame.origin, stop, (look) => aimed(frame.origin, stop, look)); // C3
     stops.push(stop);
   }
 

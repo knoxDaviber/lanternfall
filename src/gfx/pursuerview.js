@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { sampleRail } from '../core/rail.js';
+import { GATE, gateTime } from '../core/dropgate.js';
 
 // The Pursuer's stand-in body: a dark bulk the width of the tunnel and four ember eyes, behind the cart.
 // Reads game.pursuer and game.rail, owns only its meshes. Eyes are shootable (zone = eye index), the bulk is zone 'body'.
@@ -57,7 +58,15 @@ export function createPursuerView(scene) {
   function sync(g, dt) {
     const p = g.pursuer;
     last = p || null;
-    group.visible = !!p;
+    const held = !p && gateTime(g) !== null && g.pur === g.rider.stopIndex; // C5: it stands behind the gate
+    group.visible = !!p || held;
+    if (held) {
+      const h = sampleRail(g.rail, Math.max(0, g.rider.u - (GATE.back + GATE.held) / g.rail.length));
+      group.position.set(h.pos[0], h.pos[1] - 0.5 + Math.sin(g.t * 2) * 0.05, h.pos[2]);
+      group.rotation.y = Math.atan2(h.tangent[0], h.tangent[2]);
+      eyes.forEach((m) => { m.material = shutMat; if (m.userData.ring) m.userData.ring.visible = false; }); // nothing left to shoot
+      mixer?.update(dt || 0); group.updateMatrixWorld(true);
+    }
     if (!p) return;
     const f = sampleRail(g.rail, Math.max(0, g.rider.u - (p.gap + 1.5) / g.rail.length));
     group.position.set(f.pos[0], f.pos[1] - 0.5 + Math.sin(g.t * 2) * 0.05, f.pos[2]);
@@ -78,7 +87,7 @@ export function createPursuerView(scene) {
     });
     group.updateMatrixWorld(true);
   }
-  const pickables = () => (group.visible ? (mixer ? [...bodyMeshes, ...eyes] : [bulk, hump, ...eyes]) : []);
+  const pickables = () => (group.visible && last ? (mixer ? [...bodyMeshes, ...eyes] : [bulk, hump, ...eyes]) : []);
   function dispose() { scene.remove(group); for (const o of [bulkMat, openMat, shutMat, ringMat, eyeGeo, ringGeo, bulk.geometry, hump.geometry]) o.dispose(); }
   return { sync, pickables, dispose, get state() { return last; }, group, eyes };
 }

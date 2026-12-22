@@ -5,6 +5,8 @@
 //  - core/light.js exports lightningActive(game) -> boolean (art-review item 3).
 import { createMouth } from './mouth.js';
 import { createPassages } from './passage.js';
+import { NAVE, naveShell, naveWindows } from '../core/nave.js';
+import { groundRows, groundTriangles } from '../core/ground.js';
 import * as THREE from 'three';
 import { doorShell, closeGaps } from '../core/facades.js';
 import { outlineHull } from './rim.js';
@@ -178,19 +180,11 @@ export function buildWorld(scene, level, set, opts = {}) {
 
   // ---- ground ribbon -----------------------------------------------------
   {
-    const pos = [], idx = [];
-    for (let i = 0; i < pts.length; i++) {
-      const g = segs[Math.min(i, segs.length - 1)];
-      const p = pts[i];
-      const edge = 0.25 + rnd() * 0.4;
-      pos.push(p.x - g.perp.x * 15, p.y - edge, p.z - g.perp.z * 15);
-      pos.push(p.x, p.y, p.z);
-      pos.push(p.x + g.perp.x * 15, p.y - edge, p.z + g.perp.z * 15);
-      if (i < pts.length - 1) { const b = i * 3; idx.push(b, b + 4, b + 3, b, b + 1, b + 4, b + 1, b + 5, b + 4, b + 1, b + 2, b + 5); }
-    }
+    const edges = pts.map(() => 0.25 + rnd() * 0.4);
+    const rows = groundRows(pts.map((p) => [p.x, p.y, p.z]), set, edges);
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setIndex(idx); g.computeVertexNormals();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(rows.flat(2), 3));
+    g.setIndex(groundTriangles(rows)); g.computeVertexNormals();
     add(M.stone, g, false);
   }
 
@@ -297,7 +291,8 @@ export function buildWorld(scene, level, set, opts = {}) {
     }
   }
   function townShell(base, yaw, w, h, d, roofMat, occlude) {
-    const body = box(w, h, d); body.translate(0, h / 2, 0);
+    const body = box(w, h + 2, d); body.translate(0, h / 2 - 1, 0); // C1: foot sunk 2 m, the outer ground lies lower
+    opts.footprints?.push({ base: base.clone(), yaw: yaw.clone(), w, d });
     const roof = gable(w + 0.4, 1.4 + rnd() * 1.0, d + 0.3); roof.translate(0, h, 0);
     const m4 = new THREE.Matrix4().compose(base, yaw, V(1, 1, 1));
     body.applyMatrix4(m4); roof.applyMatrix4(m4);
@@ -721,6 +716,25 @@ export function buildWorld(scene, level, set, opts = {}) {
       g.setIndex(idx); g.computeVertexNormals();
       add(M.stone, g, false);
     }
+    // C2: walls and aisle roofs, so no haze shows past the sides; a lancet in every second bay
+    {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(naveShell(pts.map((p) => [p.x, p.y, p.z])), 3));
+      g.computeVertexNormals();
+      g.setIndex([...Array(g.attributes.position.count).keys()]); // the merge wants every stone piece indexed alike
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      add(M.stone, g, false);
+      const arch = new THREE.Shape();
+      arch.moveTo(-0.45, 0); arch.lineTo(0.45, 0); arch.lineTo(0.45, 2.8);
+      arch.quadraticCurveTo(0.4, 3.5, 0, 3.9); arch.quadraticCurveTo(-0.4, 3.5, -0.45, 2.8);
+      for (const d of naveWindows(totalLen)) for (const s of [-1, 1]) {
+        const p = lateral(d, s * (NAVE.wall - 0.06), 1.6);
+        const m4 = new THREE.Matrix4().compose(p, quatTo(V(0, 0, 0).subVectors(frameAt(d).pos, p).setY(0).normalize()), V(1, 1, 1));
+        add(M.lancet, new THREE.ShapeGeometry(arch, 4).applyMatrix4(m4), false);
+        add(M.stone, box(1.3, 0.18, 0.3).translate(0, -0.09, 0).applyMatrix4(m4), false);
+        for (const x of [-0.56, 0.56]) add(M.stone, box(0.2, 2.9, 0.16).translate(x, 1.45, 0).applyMatrix4(m4), false);
+      }
+    }
     // pillars, pews, candles, vault
     const nP = Math.floor(totalLen / 7);
     for (let i = 1; i < nP; i++) {
@@ -790,19 +804,14 @@ export function buildWorld(scene, level, set, opts = {}) {
       at(M.stone, 3.7, 0.5, 0.6, 0, 5.2, 0);
       at(M.lancet, 0.9, 1.8, 0.1, 0, 6.5, 0);
     }
-    // ---- art review item 5: one cold lancet window high on the LEFT wall
-    // (perp = dir x up is the right-hand side, so the left wall sits at -perp),
-    // mid-nave, 7 m up, with a spot shaft onto the stones.
+    // ---- art review item 5: a cold shaft from the mid-nave window of the LEFT wall
+    // (perp = dir x up is the right-hand side, so the left wall sits at -perp).
     // Light budget: 6 candle points (above) + 1 spot here = 7, under the cap of 8.
     {
-      const f = frameAt(endD * 0.5);
-      const wall = lateral(endD * 0.5, -6.0, 0);
-      const winPos = V(wall.x, wall.y + 7, wall.z); // centre of the 1.2 x 4 m pane
+      const ds = naveWindows(totalLen), d = ds.reduce((a, b) => (Math.abs(b - endD * 0.5) < Math.abs(a - endD * 0.5) ? b : a));
+      const f = frameAt(d);
+      const winPos = lateral(d, -(NAVE.wall - 0.1), 4.6);
       const inward = V(0, 0, 0).subVectors(f.pos, winPos).setY(0).normalize();
-      const yaw = quatTo(inward); // local +Z faces into the nave
-      const pane = new THREE.PlaneGeometry(1.2, 4);
-      pane.applyMatrix4(new THREE.Matrix4().compose(winPos, yaw, V(1, 1, 1)));
-      add(M.lancet, pane, false);
       const spot = new THREE.SpotLight(C.moon, 6, 30, 0.35, 0.6, 1);
       spot.position.copy(winPos).addScaledVector(inward, 0.3);
       spot.target.position.copy(f.pos).setY(f.pos.y); // floor of the nave

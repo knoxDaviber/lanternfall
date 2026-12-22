@@ -250,9 +250,9 @@ export default {
         countdowns: [{ kind: 'lever', time: 12, hits: 3, jamAfter: 1, jamTime: 1.2, at: [0, 2.2, 16], dmg: 15 }],
         spawns: [
           { type: 'hollow', door: -1, at: [0, 0, 10], delay: 0, count: 3, stagger: 0.8 },
-          { type: 'hollow', door: 1, at: [0, 0, 11], delay: 6, count: 3, stagger: 0.8 },
+          { type: 'hollow', door: 1, at: [0, 0, 18], delay: 6, count: 3, stagger: 0.8 },
           { type: 'hollow', door: -1, at: [0, 0, 10], delay: 18, count: 4, stagger: 0.6 },
-          { type: 'lurker', at: [4, 3.5, 7], delay: 22, count: 2, stagger: 0.8 },
+          { type: 'lurker', at: [2, 3.5, 10], delay: 22, count: 2, stagger: 0.8 },
         ],
       },
     },

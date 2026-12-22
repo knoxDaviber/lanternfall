@@ -2,6 +2,7 @@
 // Missing models are skipped silently, so the game runs without them.
 import { passageSpans, inPassage } from '../core/passage.js';
 import * as THREE from 'three';
+import { createDropGate } from './dropgate.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { applyGrime } from './grime.js';
 import { frontPlan } from '../core/facades.js';
@@ -49,7 +50,7 @@ function grimeModel(root) {
 }
 const HOUSES = ['house_terrace', 'house_shop', 'house_tall'];
 
-export const preloadModels = () => Promise.all(['barrels', 'candelabra', 'house_shop', 'house_tall', 'house_terrace', 'lamp_post', 'ore_cart', 'pew', 'timber_pile', 'tool_rack', 'door_barred', 'handcart_barricade', 'table_laid', 'washing_line', 'lamp_post_dead', 'balcony', 'brick_burst', 'lamp_board', 'cage_empty', 'lamp_lattice'].map(load));
+export const preloadModels = () => Promise.all(['barrels', 'candelabra', 'house_shop', 'house_tall', 'house_terrace', 'lamp_post', 'ore_cart', 'pew', 'timber_pile', 'tool_rack', 'door_barred', 'handcart_barricade', 'table_laid', 'washing_line', 'lamp_post_dead', 'balcony', 'brick_burst', 'lamp_board', 'cage_empty', 'lamp_lattice', 'lamp_pane'].map(load));
 
 export function createProps(scene, level, set, occluders, houseSlots = []) {
   const group = new THREE.Group();
@@ -122,6 +123,7 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
   let rescueFailed = false;
   for (const h of houseSlots) pending.push({ house: true, name: h.narrow ? 'house_tall' : HOUSES[Math.floor(rnd() * HOUSES.length)], h });
 
+  const gates = []; // C5
   for (const st of level.stops) for (const d0 of st.dress || []) {
     let d = d0;
     if (d.onHouse) { // F6 (1): doors, balconies and tables sit on the nearest house front, or are dropped
@@ -130,6 +132,7 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
       if (!best) continue;
       d = { ...d, pos: [best.pos[0] - best.face[0] * 1.15, d.pos[1], best.pos[2] - best.face[1] * 1.15], yaw: Math.atan2(best.face[0], best.face[1]) };
     }
+    if (d.model === 'iron_gate') { gates.push(createDropGate({ group, occluders, stops: level.stops, stopIndex: level.stops.indexOf(st) })); continue; }
     pending.push({ dress: d, name: d.model });
   }
 
@@ -261,6 +264,12 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
       for (const f of fronts) if (f.rescue && f.win) f.win.visible = false;
     }
     if (posts.length && game) updatePosts(dt, game);
+    let bang = null;
+    if (game) for (const g of gates) bang = g(game) || bang;
+    scareStep(dt, game);
+    return bang;
+  }
+  function scareStep(dt, game) {
     if (!scare || scare.done || !game) return;
     if (scare.t < 0 && (scare.u - game.rider.u) * game.rail.length < 24) scare.t = 0;
     if (scare.t < 0) return;

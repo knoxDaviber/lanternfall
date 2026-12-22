@@ -44,7 +44,7 @@ export default {
     // the Pursuer ride (C3): two old segments joined, 110 m
     {len:110, turn:-22, climb:-1},
     // 8 a sluice gate drops behind the cart: blows on the iron, then none
-    {len:25, turn:12, climb:-1, stop:{pursuer:{}, clock:6, frame:'back', intent:'breathe: the gate drops behind and holds', look:[0, 1.4, -12], dress:[{model:'iron_gate', at:[-1.7, 0, 9], yaw:0}], spawns:[]}},
+    {len:25, turn:12, climb:-1, stop:{pursuer:{}, gate:true, clock:6, frame:'back', intent:'breathe: the gate drops behind and holds', look:[0, 1.4, -12], dress:[{model:'iron_gate', at:[0, 0, 4], yaw:0}], spawns:[]}},
     {len:22, turn:-10, climb:-1},
     // 9 a ventilation shaft: the light is the weapon
     {len:30, turn:-10, climb:-1, stop:{clock:36, frame:'front', intent:'the grey light is the weapon: keep Shades in it; a Snuffer wants yours', look:[0, 1.6, 14], spawns:[{type:'shade', at:[0, 0, 16], delay:1, count:2, stagger:2, spread:[2.5, 0, 0]}, {type:'snuffer', at:[0, 0, 18], delay:10}, {type:'shade', at:[1, 0, 16], delay:16}], events:[{kind:'lamp', at:[1, 3.0, 11], delay:0, tell:0, radius:5}]}},

@@ -1,7 +1,7 @@
 // Boot, fixed-step loop, chapter loading and event wiring. Input, picking and camera are in play/.
 import * as THREE from 'three';
 import * as G from './core/game.js';
-import { CHAPEL_HAZE } from './core/haze.js';
+import { CHAPEL_HAZE, MINE_HAZE } from './core/haze.js';
 import { mulberry32 } from './core/rng.js';
 import { threats } from './core/threats.js';
 import { grabCues } from './core/grabshow.js';
@@ -289,7 +289,7 @@ function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.no
   const set = def.set;
   // F3: ambient colour, ambient, fog colour, fog density, the old near-black fog (a gutting lantern and a blackout pull back to it)
   const FLOODED = def.flooded ? [0x2a4a5a, 0.3, 0x16222a, 0.05, 0x05080a] : null;
-  const LOOK = FLOODED || { town: [0x4a6a9a, 0.6, 0x24364c, 0.028, 0x0b1420], mine: [0x6a4a28, 0.35, 0x2a1d0f, 0.04, 0x0b0805], chapel: [0x7a6238, 0.5, CHAPEL_HAZE.color, 0.035, CHAPEL_HAZE.dark], cavern: [0x3a6068, 0.5, 0x22404a, 0.03, 0x05090a] }[set] || [0x3a4660, 0.06, 0x05070a, 0.045, 0x05070a];
+  const LOOK = FLOODED || { town: [0x4a6a9a, 0.6, 0x24364c, 0.028, 0x0b1420], mine: [0x6a4a28, 0.35, MINE_HAZE.color, 0.04, MINE_HAZE.dark], chapel: [0x7a6238, 0.5, CHAPEL_HAZE.color, 0.035, CHAPEL_HAZE.dark], cavern: [0x3a6068, 0.5, 0x22404a, 0.03, 0x05090a] }[set] || [0x3a4660, 0.06, 0x05070a, 0.045, 0x05070a];
   fogLook = { d: LOOK[3], c: new THREE.Color(LOOK[2]), old: new THREE.Color(LOOK[4]), k: -1, tmp: new THREE.Color() };
   stage.setFog(LOOK[3], LOOK[2]);
   if (sky) { scene.remove(sky); sky.geometry.dispose(); sky = null; }
@@ -807,7 +807,7 @@ function tick(now) {
     const g = run.game;
     placeCamera(dt);
     safe('world', () => { if (run.world.update(dt, g, settings.calmFlash)) audio.play('doorBang'); });
-    safe('props', () => run.props.update?.(dt, g));
+    safe('props', () => { if (run.props.update?.(dt, g) === 'slam') { audio.play('doorBang'); audio.play('crash'); run.shake = Math.max(run.shake || 0, 0.4); } });
     safe('actors', () => run.actors.sync(g, dt));
     safe('fx', () => run.fx.sync(g, dt));
     safe('boss', () => run.bossView.sync(g, dt));

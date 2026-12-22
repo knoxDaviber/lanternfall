@@ -10,13 +10,14 @@ const friend = (s) => s.type === 'lamplighter' && (s.crate || s.escort);
 
 /** True when a stop has nothing to fight, break or be given: the cart does not park. `def` is the chapter's stop. */
 export function isPass(def) {
-  return !def.boss && !(def.countdowns || []).length && !(def.spawns || []).some((s) => HOSTILE(s) || friend(s));
+  return !def.boss && !def.gate && !(def.countdowns || []).length && !(def.spawns || []).some((s) => HOSTILE(s) || friend(s));
 }
 
 /** The goal on arrival, 2 to 4 words. */
 export function goalFor(stop) {
   if (!stop || stop.pass) return null;
   if (stop.boss) return 'BREAK HER HEARTS';
+  if (stop.gate) return 'THE GATE HOLDS';
   const cd = (stop.countdowns || [])[0];
   if (cd?.kind === 'rescue') return 'SAVE THE LAMPLIGHTER';
   if (cd?.kind === 'lever') return `SHOOT THE LEVER: ${cd.hits}`;
@@ -71,7 +72,7 @@ export function offLook(origin, lookAt, p) {
 
 /** The things that are there within a second of parking. */
 export function firstSeen(stop) {
-  return [...goalThings(stop), ...(stop.spawns || []).filter((s) => (s.delay || 0) <= 1).map((s) => s.pos)];
+  return [...(stop.gate ? (stop.dress || []).map((d) => [d.pos[0], d.pos[1] + 1.5, d.pos[2]]) : []), ...goalThings(stop), ...(stop.spawns || []).filter((s) => (s.delay || 0) <= 1).map((s) => s.pos)];
 }
 
 /** → lookAt, never steeper down than 8 degrees. */
@@ -79,6 +80,11 @@ export function levelLook(origin, lookAt) {
   const flat = Math.hypot(lookAt[0] - origin[0], lookAt[2] - origin[2]);
   const min = origin[1] + EYE + Math.tan(LOOK_MIN_PITCH * 0.95) * flat;
   return lookAt[1] >= min ? lookAt : [lookAt[0], min, lookAt[2]];
+}
+
+/** Is a goal or a first enemy within AIM_MAX of this look? */
+export function aimed(origin, stop, look) {
+  return firstSeen(stop).some((p) => Math.abs(offLook(origin, look, p)) <= AIM_MAX);
 }
 
 /** → lookAt turned (about the stop) until something is there within 25 degrees of it. */
