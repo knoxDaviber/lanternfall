@@ -9,7 +9,7 @@ import { createGrabShow } from './gfx/grabshow.js';
 import { createRunawayShow } from './gfx/runawayshow.js';
 import { createCongregation } from './gfx/congregation.js';
 import { createPursuerView } from './gfx/pursuerview.js';
-import { makeMoments, feedMoments, BEAT_SOUND } from './core/moments.js';
+import { makeMoments, feedMoments, PRAISE, BEAT_SOUND } from './core/moments.js';
 import { compileChapter } from './core/levelgen.js';
 import { snapshot, restore, checkpointAt } from './core/checkpoint.js';
 import { BASE_FOV } from './core/framing.js';
@@ -300,6 +300,7 @@ function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.no
   const props = createProps(scene, level, set, world.occluders, houseSlots);
   scene.traverse((o) => { if (o.isMesh && !o.castShadow) o.receiveShadow = true; });
   moments = makeMoments(); slowLeft = 0;
+  moments = makeMoments(); // streaks of praise start over with each chapter and each retry
   run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), setPieces: createSetPieces(scene), ring: makeRing(), grabShow: createGrabShow(scene, camera), runawayShow: createRunawayShow(scene), cong: createCongregation(scene, props, def.set), boards: createBoards(scene, level.boards, level.litter), pursuerView: createPursuerView(scene), grabIds: new Set(), tells: {}, smoulderT: 0, look: null };
   if (!keepScreens) screens.hideAll?.();
   setPaused(false);
@@ -424,7 +425,7 @@ function creatureVoices(events, dt) {
 }
 let moments = makeMoments(), slowLeft = 0; // moments.js beats: a stamp each, rare slow motion of the sim step only
 function dispatch(events, dt = 0) {
-  { const m = feedMoments(moments, events, run.game.t); moments = m.state; for (const b of m.moments) { fb.moment(b.stamp); audio.play(BEAT_SOUND[b.kind] || 'm_' + b.kind); slowLeft = Math.max(slowLeft, b.slow); } }
+  { const m = feedMoments(moments, events, run.game.t); moments = m.state; for (const b of m.moments) { fb.moment(b.stamp, PRAISE.has(b.kind) ? '#ffd08a' : undefined); audio.play(BEAT_SOUND[b.kind] || 'm_' + b.kind); slowLeft = Math.max(slowLeft, b.slow); } }
   safe('voices', () => creatureVoices(events, dt));
   for (const ev of events) {
     run.actors.onEvent(ev, run.game);
@@ -463,7 +464,7 @@ function dispatch(events, dt = 0) {
     if (ev.type === 'setFail' || ev.type === 'crush') run.shake = Math.max(run.shake || 0, 0.2);
     if (ev.type === 'beamHit') { fb.blind('dark', 1000); fb.say('The beam took the lantern', '#ff9a7a', 1200); }
     if (ev.type === 'rubble') { fb.blind(ev.side, ev.secs * 1000); fb.say('Rubble in your eyes', '#ff9a7a', 1200); }
-    if (ev.type === 'beamWarn') fb.say('Duck!', '#ffd08a', 1100);
+    if (ev.type === 'beamWarn') fb.say('DUCK!', '#ffd08a', 1100, 96); // the one order that cannot be missed
     if (ev.type === 'stopStart') { const words = goalFor(run.level.stops[ev.index]); if (words) { goal.say(words); audio.play('goalBell'); } }
     if (ev.type === 'stopClear' || ev.type === 'timeout') goal.clear();
     if (ev.type === 'behind') { goal.say('BEHIND YOU'); audio.play('pursuerStart'); }

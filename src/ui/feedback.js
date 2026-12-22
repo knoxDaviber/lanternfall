@@ -148,7 +148,8 @@ export function createFeedback(root) {
     friend(on) { friend.style.opacity = on ? 1 : 0; noRing.style.opacity = on ? 1 : 0; },
     say(text, color = '#e8dfce', ms = 1100, big = false) {
       msg.textContent = text;
-      msg.style.fontSize = big ? '34px' : '';
+      // always a full size: blank would drop the line to the page's default, not back to 24px
+      msg.style.fontSize = `calc(${big === true ? 34 : big || 24}px * var(--lf-ui,1))`;
       msg.style.color = color;
       fade(msg, [{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], ms);
     },
@@ -162,8 +163,9 @@ export function createFeedback(root) {
       if (text && cover.textContent !== text) cover.textContent = text;
     },
     /** a moment's ink stamp, upper third, 0.9 s */
-    moment(text) {
+    moment(text, color = '#c8452f') {
       moment.textContent = text;
+      moment.style.color = color;
       fade(moment, [{ opacity: 0, transform: 'translateX(-50%) rotate(-3deg) scale(1.5)' }, { opacity: 1, transform: 'translateX(-50%) rotate(-3deg) scale(1)', offset: 0.12 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], 900);
     },
     /** a found scrap: the words, then how many of the chapter's finds you hold */
