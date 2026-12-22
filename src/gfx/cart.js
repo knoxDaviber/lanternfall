@@ -17,6 +17,7 @@ export function createCart(parent) {
     box(iron, 0.09, 0.05, long, side, RIM - 0.025, mid);
     box(iron, 0.07, DEEP, 0.07, side, RIM - DEEP / 2, FRONT + 0.01); // corner strap
   }
+  box(rust, HALF * 2, 0.04, long, 0, RIM - DEEP, mid); // the floor: without it you see the track through the cart
   const rivet = (x, y, z) => iron.push(new THREE.SphereGeometry(0.014, 6, 4).translate(x, y, z));
   for (let k = -6; k <= 6; k++) for (const y of [0.09, 0.4]) rivet(k * 0.11, RIM - y, FRONT + 0.025);
   for (let k = 1; k <= 8; k++) for (const side of [-HALF, HALF]) rivet(side - Math.sign(side) * 0.025, RIM - 0.09, FRONT + k * 0.14);
