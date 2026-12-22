@@ -172,7 +172,7 @@
 .lf-combo {
   margin-top: 4px;
   font-family: var(--lf-sc);
-  font-size: calc(44px * var(--lf-ui, 1));
+  font-size: calc(26px * var(--lf-ui, 1));
   letter-spacing: .12em;
   font-variant-numeric: tabular-nums;
   color: var(--lf-amber);
@@ -818,11 +818,9 @@
 
 /* --------------------------------------------------- one-time hints (claude) -- */
 .lf-hint {
-  position: fixed; left: 50%; bottom: 12vh; transform: translateX(-50%);
-  max-width: 52ch; text-align: center;
-  font-family: var(--lf-body, 'IM Fell English', Georgia, serif); font-style: italic; font-size: 19px;
-  color: var(--lf-bone); text-shadow: 0 1px 0 rgba(0, 0, 0, .9), 0 0 12px rgba(0, 0, 0, .9);
-  opacity: 0; transition: opacity .5s ease; pointer-events: none; z-index: 30;
+  position: fixed; left: 50%; bottom: 20vh; transform: translateX(-50%); white-space: nowrap;
+  font: 24px var(--lf-serif); letter-spacing: .08em; color: #ffd08a; text-shadow: 0 0 6px #000, 0 2px 3px #000;
+  opacity: 0; transition: opacity .25s ease; pointer-events: none; z-index: 30;
 }
 .lf-hint.on { opacity: .92; }
 
@@ -885,9 +883,8 @@ body.lf-touch .lf-menuhint { display: none; }
 .lf-tb.play .lf-tb-btn:not([hidden]), .lf-tb .lf-tb-full:not([hidden]) { display: flex; }
 .lf-tb .lf-tb-full { pointer-events: auto; touch-action: manipulation; }
 /* the lesson for the flare (ui/hints.js), and its button while it is taught or cannot be paid for */
-.lf-hint.lf-hint--now { font: 30px var(--lf-serif); letter-spacing: .08em; color: #ffd08a; bottom: 22vh; max-width: none; white-space: nowrap; text-shadow: 0 0 8px #000, 0 2px 3px #000; }
 .lf-tb-flare.off { opacity: .28; }
-body.lf-teach-flare .lf-tb-flare { opacity: 1; background: #ffae3b; color: #1b1410; animation: lf-beat .5s ease-in-out infinite alternate; }
+body.lf-teach-flare .lf-tb-flare, body.lf-teach-hood .lf-tb-hood { opacity: 1; background: #ffae3b; color: #1b1410; animation: lf-beat .5s ease-in-out infinite alternate; }
 @keyframes lf-beat { from { transform: scale(1); } to { transform: scale(1.18); } }
 /* in the menus it moves to the free corner, off the headings */
 .lf-tb:not(.play) .lf-tb-full { left: auto !important; right: calc(16px + env(safe-area-inset-right)); }
@@ -940,7 +937,7 @@ body.lf-touch .lf-scr-sound { right: 76px !important; }
 @keyframes lf-oil-life { 0%, 100% { transform: scale(1.35); filter: brightness(1.9); } 50% { transform: scale(1.08); filter: brightness(1.1); } }
 
 /* B7: the goal of a stop */
-.lf-goal { position: absolute; top: 12vh; left: 50%; transform: translateX(-50%); white-space: nowrap; opacity: 0; transition: opacity .2s; pointer-events: none; font: calc(46px * var(--lf-ui, 1)) var(--lf-serif); letter-spacing: .12em; color: #ffe2a8; text-shadow: 0 0 12px #000, 0 2px 3px #000; }
+.lf-goal { position: absolute; top: 12vh; left: 50%; transform: translateX(-50%); white-space: nowrap; opacity: 0; transition: opacity .2s; pointer-events: none; font: calc(30px * var(--lf-ui, 1)) var(--lf-serif); letter-spacing: .12em; color: #ffe2a8; text-shadow: 0 0 12px #000, 0 2px 3px #000; }
 .lf-goal--on { opacity: 1; }
 .lf-goal-mark { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
 .lf-goal-mark[hidden] { display: none; }
