@@ -28,9 +28,9 @@
    ========================================================================== */
 
 @font-face { font-family: 'UnifrakturMaguntia'; src: url('assets/fonts/UnifrakturMaguntia-Book.ttf') format('truetype'); font-style: normal; font-display: swap; }
-@font-face { font-family: 'IM Fell English'; src: url('assets/fonts/IMFeENrm28P.ttf') format('truetype'); font-style: normal; font-display: swap; }
-@font-face { font-family: 'IM Fell English'; src: url('assets/fonts/IMFeENit28P.ttf') format('truetype'); font-style: italic; font-display: swap; }
-@font-face { font-family: 'IM Fell English SC'; src: url('assets/fonts/IMFeENsc28P.ttf') format('truetype'); font-style: normal; font-display: swap; }
+@font-face { font-family: 'IM Fell English'; src: url('assets/fonts/IMFeENrm28P.woff2') format('woff2'); font-style: normal; font-display: swap; }
+@font-face { font-family: 'IM Fell English'; src: url('assets/fonts/IMFeENit28P.woff2') format('woff2'); font-style: italic; font-display: swap; }
+@font-face { font-family: 'IM Fell English SC'; src: url('assets/fonts/IMFeENsc28P.woff2') format('woff2'); font-style: normal; font-display: swap; }
 
 :root {
   --lf-void: #05070a;
@@ -884,6 +884,11 @@ body.lf-touch .lf-menuhint { display: none; }
 .lf-tb-pause, .lf-tb-full { border-radius: 2px; border-width: 1px; }
 .lf-tb.play .lf-tb-btn:not([hidden]), .lf-tb .lf-tb-full:not([hidden]) { display: flex; }
 .lf-tb .lf-tb-full { pointer-events: auto; touch-action: manipulation; }
+/* the lesson for the flare (ui/hints.js), and its button while it is taught or cannot be paid for */
+.lf-hint.lf-hint--now { font: 30px var(--lf-serif); letter-spacing: .08em; color: #ffd08a; bottom: 22vh; max-width: none; white-space: nowrap; text-shadow: 0 0 8px #000, 0 2px 3px #000; }
+.lf-tb-flare.off { opacity: .28; }
+body.lf-teach-flare .lf-tb-flare { opacity: 1; background: #ffae3b; color: #1b1410; animation: lf-beat .5s ease-in-out infinite alternate; }
+@keyframes lf-beat { from { transform: scale(1); } to { transform: scale(1.18); } }
 /* in the menus it moves to the free corner, off the headings */
 .lf-tb:not(.play) .lf-tb-full { left: auto !important; right: calc(16px + env(safe-area-inset-right)); }
 body.lf-touch:has(.lf-scr-layer--on .lf-res) .lf-tb-full { display: none !important; }

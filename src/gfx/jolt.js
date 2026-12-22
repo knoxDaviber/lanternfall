@@ -1,8 +1,1 @@
-// Recoil shape for a struck enemy: 0 at the hit, peaks early, exactly 0 again at JOLT seconds.
-export const JOLT = 0.3;
-export const HITSTOP = 0.06;
-export function joltCurve(t) {
-  if (!(t > 0) || t >= JOLT) return 0;
-  const u = t / JOLT;
-  return Math.min(1, Math.sin(Math.PI * Math.pow(u, 0.5)) * (1 - u) * 1.6);
-}
+const o=.3,r=.06;function e(t){if(!(t>0)||t>=.3)return 0;const n=t/.3;return Math.min(1,Math.sin(Math.PI*Math.pow(n,.5))*(1-n)*1.6)}export{r as HITSTOP,o as JOLT,e as joltCurve};

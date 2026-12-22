@@ -1,49 +1,7 @@
-// src/gfx/grime.js
-//
-// Procedural, texture-free surface detail for flat-coloured geometry
-// (merged boxes, prisms, tunnels, ...) built on MeshStandardMaterial.
-//
-// Usage:
-//   const mat = new THREE.MeshStandardMaterial({ color: 0x8a8a86 });
-//   applyGrime(mat, { kind: 'stone', scale: 1, strength: 1 });
-//
-// Notes / assumptions:
-//   * Everything is world-space, so merged geometry and instanced meshes
-//     share one continuous pattern with no UVs required.
-//   * Only material.onBeforeCompile is used: no per-frame work, no textures,
-//     no extra draw calls.
-//   * Normals are transformed with mat3(modelMatrix) (and mat3(instanceMatrix)),
-//     i.e. uniform-scale assumption for the normal transform. Non-uniform
-//     instance scaling would skew the triplanar blend weights slightly; that is
-//     acceptable for grime and cheaper than an inverse-transpose.
-//   * All injected GLSL symbols are prefixed 'grime_' / 'vGrime' so nothing can
-//     collide with three.js chunk symbols.
-//   * GLSL contract of the injection:
-//       - varyings vGrimeWPos / vGrimeWNrm are DECLARED in both stages,
-//         immediately after #include <common>;
-//       - they are ASSIGNED only in the vertex stage, after
-//         #include <project_vertex>, where 'transformed' and 'objectNormal'
-//         are both in scope;
-//       - the fragment stage only reads them;
-//       - helper functions are injected after #include <common> and before any
-//         use, so every call site sees a matching declaration.
-
-import * as THREE from 'three';
-import { addGrimeTexture } from './grimetex.js';
-
-const KINDS = ['stone', 'timber', 'slate', 'rock', 'plaster'];
-
-// Declared in BOTH stages, right after #include <common>.
-const VARYINGS = /* glsl */ `
+import"three";import{addGrimeTexture as d}from"./grimetex.js";const n=["stone","timber","slate","rock","plaster"],s=`
 varying vec3 vGrimeWPos;
 varying vec3 vGrimeWNrm;
-`;
-
-// Vertex stage only. Injected after #include <project_vertex>.
-// Deliberately does not rely on the 'worldPosition' varying from
-// <worldpos_vertex>, which three.js only emits for USE_SHADOWMAP /
-// USE_TRANSMISSION; the world position is derived here from 'transformed'.
-const VERT_BODY = /* glsl */ `
+`,u=`
 	// --- grime: world position / world normal for triplanar texturing ---
 	vec4 grimeWP = vec4( transformed, 1.0 );
 	vec3 grimeWN = objectNormal;
@@ -54,11 +12,7 @@ const VERT_BODY = /* glsl */ `
 	grimeWP = modelMatrix * grimeWP;
 	vGrimeWPos = grimeWP.xyz;
 	vGrimeWNrm = normalize( mat3( modelMatrix ) * grimeWN );
-`;
-
-// Injected into the fragment stage after #include <common>, i.e. before any
-// use. Uniforms, hashes, noise and pattern helpers only.
-const HELPERS = /* glsl */ `
+`,v=`
 uniform float uGrimeScale;
 uniform float uGrimeStrength;
 
@@ -239,12 +193,7 @@ float grime_hcoord( vec3 wpos, vec3 wnrm ) {
 	vec3 a = abs( normalize( wnrm ) );
 	return ( a.x >= a.z ) ? wpos.z : wpos.x;
 }
-`;
-
-// Fragment stage only. Injected after #include <color_fragment>, where
-// 'diffuseColor' has already been initialised. Reads the varyings, never
-// writes them.
-const FRAG_BODY = /* glsl */ `
+`,h=`
 	// ================= grime =================
 	{
 		float gSc = max( uGrimeScale, 0.001 );
@@ -355,11 +304,7 @@ const FRAG_BODY = /* glsl */ `
 		gMul = clamp( gMul, 0.0, 4.0 );
 		diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( gMul ), gStr );
 	}
-`;
-
-// Fragment stage only. Injected after #include <roughnessmap_fragment>, where
-// 'roughnessFactor' has already been initialised.
-const ROUGH_BODY = /* glsl */ `
+`,x=`
 	// ================= grime roughness =================
 	{
 		float gSc = max( uGrimeScale, 0.001 );
@@ -403,72 +348,10 @@ const ROUGH_BODY = /* glsl */ `
 
 		roughnessFactor = clamp( roughnessFactor + gAdd * gStr, 0.0, 1.0 );
 	}
-`;
-
-const COMMON_INCLUDE = '#include <common>';
-const PROJECT_VERTEX_INCLUDE = '#include <project_vertex>';
-const COLOR_FRAGMENT_INCLUDE = '#include <color_fragment>';
-const ROUGHNESS_FRAGMENT_INCLUDE = '#include <roughnessmap_fragment>';
-
-/**
- * @param {THREE.MeshStandardMaterial} material
- * @param {{kind?: 'stone'|'timber'|'slate'|'rock'|'plaster', scale?: number, strength?: number}} [opts]
- * @returns {THREE.MeshStandardMaterial} the same material (for chaining)
- */
-export function applyGrime(material, opts = {}) {
-	if (!material || !material.isMaterial) {
-		throw new Error('applyGrime: expected a THREE.Material');
-	}
-
-	const kind = KINDS.includes(opts.kind) ? opts.kind : 'stone';
-	const kindIndex = KINDS.indexOf(kind);
-	const scale = Number.isFinite(opts.scale) ? Math.max(opts.scale, 0.001) : 1;
-	const strength = Number.isFinite(opts.strength)
-		? Math.min(Math.max(opts.strength, 0), 1)
-		: 1;
-
-	material.userData.grime = { kind, scale, strength };
-
-	material.onBeforeCompile = (shader) => {
-		shader.uniforms.uGrimeScale = { value: scale };
-		shader.uniforms.uGrimeStrength = { value: strength };
-
-		const defines = `#define GRIME_KIND ${kindIndex}\n`;
-
-		// --- vertex: declare varyings after <common>, assign after <project_vertex> ---
-		shader.vertexShader = shader.vertexShader.replace(
-			COMMON_INCLUDE,
-			COMMON_INCLUDE + '\n' + defines + VARYINGS
-		);
-		shader.vertexShader = shader.vertexShader.replace(
-			PROJECT_VERTEX_INCLUDE,
-			PROJECT_VERTEX_INCLUDE + '\n' + VERT_BODY
-		);
-
-		// --- fragment: declare varyings + helpers after <common> (never assign),
-		//     pattern after <color_fragment>, roughness after <roughnessmap_fragment> ---
-		shader.fragmentShader = shader.fragmentShader.replace(
-			COMMON_INCLUDE,
-			COMMON_INCLUDE + '\n' + defines + VARYINGS + HELPERS
-		);
-		shader.fragmentShader = shader.fragmentShader.replace(
-			COLOR_FRAGMENT_INCLUDE,
-			COLOR_FRAGMENT_INCLUDE + '\n' + FRAG_BODY
-		);
-		shader.fragmentShader = shader.fragmentShader.replace(
-			ROUGHNESS_FRAGMENT_INCLUDE,
-			ROUGHNESS_FRAGMENT_INCLUDE + '\n' + ROUGH_BODY
-		);
-		addGrimeTexture(shader, kind); // sampled detail on top of the procedural pattern
-	};
-
-	// One program per kind; scale/strength live in uniforms so materials of the
-	// same kind (even shared across many meshes) keep compiling separately and
-	// safely.
-	material.customProgramCacheKey = () => 'grime-' + kind;
-
-	material.needsUpdate = true;
-	return material;
-}
-
-export default applyGrime;
+`,o="#include <common>",m="#include <project_vertex>",g="#include <color_fragment>",f="#include <roughnessmap_fragment>";function _(r,a={}){if(!r||!r.isMaterial)throw new Error("applyGrime: expected a THREE.Material");const t=n.includes(a.kind)?a.kind:"stone",p=n.indexOf(t),i=Number.isFinite(a.scale)?Math.max(a.scale,.001):1,c=Number.isFinite(a.strength)?Math.min(Math.max(a.strength,0),1):1;return r.userData.grime={kind:t,scale:i,strength:c},r.onBeforeCompile=e=>{e.uniforms.uGrimeScale={value:i},e.uniforms.uGrimeStrength={value:c};const l=`#define GRIME_KIND ${p}
+`;e.vertexShader=e.vertexShader.replace(o,o+`
+`+l+s),e.vertexShader=e.vertexShader.replace(m,m+`
+`+u),e.fragmentShader=e.fragmentShader.replace(o,o+`
+`+l+s+v),e.fragmentShader=e.fragmentShader.replace(g,g+`
+`+h),e.fragmentShader=e.fragmentShader.replace(f,f+`
+`+x),d(e,t)},r.customProgramCacheKey=()=>"grime-"+t,r.needsUpdate=!0,r}var S=_;export{_ as applyGrime,S as default};

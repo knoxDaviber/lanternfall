@@ -1,8 +1,1 @@
-// P6: the lessons at the bottom edge. What a painted board now says (core/boards.js) is not said twice.
-// Each shows once per save, under six words, one at a time (ui/hints.js plays them).
-export const LESSON_ORDER = ['brazier', 'beam'];
-export const LESSON_TEXT = {
-  brazier: 'SHOOT THE FIRE: +OIL',
-  beam: 'HOLD SPACE TO DUCK',
-};
-export const wordCount = (t) => t.split(/\s+/).filter(Boolean).length;
+const i=["brazier","beam"],l={brazier:"SHOOT THE FIRE: +OIL",beam:"HOLD SPACE TO DUCK"},p="PRESS Q: FLARE THROWS THEM BACK",s=6,n=2;function E(t,r){const e=t.player;return t.phase!=="stop"||!(e.oil>35)||e.shut||e.dead||e.duck>.5?!1:t.enemies.filter(o=>o.alive&&o.pos&&!["lamplighter","duelist"].includes(o.type)&&o.state!=="waiting"&&o.state!=="stagger"&&Math.hypot(o.pos[0]-r[0],o.pos[2]-r[2])<s).length>=n}function a({thrown:t=0,burned:r=0},e){return`FLARE: ${[r&&`${r} BURNED UP`,t&&`${t} THROWN BACK`].filter(Boolean).join(", ")||"NOTHING NEAR"}  \u2212${e} OIL`}const R=t=>t.split(/\s+/).filter(Boolean).length;export{n as FLARE_CROWD,p as FLARE_LESSON,s as FLARE_NEAR,i as LESSON_ORDER,l as LESSON_TEXT,a as flareWords,E as flareWouldHelp,R as wordCount};

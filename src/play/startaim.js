@@ -1,8 +1,1 @@
-// B1: one way into play. Lock the mouse (inside the click) and aim at the middle of the screen, so the view starts straight.
-// Give `input` on a retry: ducks and keys held at the death are dropped.
-export function startAim({ lock, setAim, width, height, run, input }) {
-  lock();
-  setAim(width / 2, height / 2);
-  if (run) { run.aim = { x: 0, y: 0 }; run.grabTilt = 0; }
-  if (input) for (const k of ['duck', 'duckKey', 'duckMouse', 'duckPad', 'duckTouch', 'shutTouch', 'flare', 'shut', 'shutKey']) input[k] = false;
-}
+function d({lock:o,setAim:t,width:f,height:s,run:c,input:u}){if(o(),t(f/2,s/2),c&&(c.aim={x:0,y:0},c.grabTilt=0),u)for(const a of["duck","duckKey","duckMouse","duckPad","duckTouch","shutTouch","flare","shut","shutKey"])u[a]=!1}export{d as startAim};

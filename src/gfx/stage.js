@@ -1,65 +1,16 @@
-/**
- * src/gfx/stage.js — renderer, scene, camera and post-processing chain.
- *
- * Contract (docs/gfx.md):
- *   createStage(canvas) -> { renderer, scene, camera, composer, setPost, setFog, resize, render }
- *
- * Notes / assumptions:
- *  - The grade ShaderPass runs AFTER UnrealBloomPass and BEFORE OutputPass, so every
- *    value it touches is still linear-light (renderer tone mapping is only applied by
- *    OutputPass when writing to the screen). All palette constants below are therefore
- *    given as linear approximations of their sRGB hex values, not raw hex.
- *  - renderer.setSize(w, h, false) is used: the canvas element is sized by CSS/layout,
- *    we only match the drawing buffer to canvas.clientWidth/clientHeight.
- *  - Nothing else in the game adds lights here; the lantern PointLight belongs to
- *    src/gfx/viewmodel.js and is parented to `camera` (which this module adds to `scene`).
- */
-
-import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-
-const FOG_HEX = 0x05070a; // void / fog
-const FOG_DENSITY = 0.04;
-
-const MAX_PIXEL_RATIO = 1.5;
-
-/* Linear-light approximations of the STYLE.md palette. */
-// #7a1712 oxblood
-const OXBLOOD = [0.192, 0.008, 0.006];
-// #9fb4d8 moon / lightning
-const MOONLIGHT = [0.348, 0.451, 0.685];
-// #05070a void, pushed a touch colder for the vignette crush
-const VOID_COLD = [0.0015, 0.0025, 0.005];
-
-const GradeShader = {
-  name: 'grade',
-  uniforms: {
-    tDiffuse: { value: null },
-    time: { value: 0 },
-    oil01: { value: 1 },
-    hurt01: { value: 0 },
-    flash01: { value: 0 },
-    gutter01: { value: 0 },
-    grain: { value: 1 },
-    resolution: { value: new THREE.Vector2(1, 1) }
-  },
-  vertexShader: /* glsl */ `
+import*as a from"three";import{EffectComposer as C}from"three/addons/postprocessing/EffectComposer.js";import{RenderPass as E}from"three/addons/postprocessing/RenderPass.js";import{UnrealBloomPass as $}from"three/addons/postprocessing/UnrealBloomPass.js";import{ShaderPass as U}from"three/addons/postprocessing/ShaderPass.js";import{OutputPass as _}from"three/addons/postprocessing/OutputPass.js";const w=329482,L=.04,P=1.5,g=[.192,.008,.006],h=[.348,.451,.685],v=[.0015,.0025,.005],G={name:"grade",uniforms:{tDiffuse:{value:null},time:{value:0},oil01:{value:1},hurt01:{value:0},flash01:{value:0},burst01:{value:0},gutter01:{value:0},grain:{value:1},resolution:{value:new a.Vector2(1,1)}},vertexShader:`
     varying vec2 vUv;
     void main() {
       vUv = uv;
       gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     }
-  `,
-  fragmentShader: /* glsl */ `
+  `,fragmentShader:`
     uniform sampler2D tDiffuse;
     uniform float time;
     uniform float oil01;
     uniform float hurt01;
     uniform float flash01;
+    uniform float burst01;
     uniform float gutter01;
     uniform float grain;
     uniform vec2 resolution;
@@ -94,7 +45,7 @@ const GradeShader = {
       float outer = mix(0.95, 2.6, oil);
       float vig = 1.0 - smoothstep(inner, outer, d);
       float dark = 1.0 - vig;
-      col = col * vig + vec3(${VOID_COLD[0].toFixed(4)}, ${VOID_COLD[1].toFixed(4)}, ${VOID_COLD[2].toFixed(4)}) * dark * dark;
+      col = col * vig + vec3(${v[0].toFixed(4)}, ${v[1].toFixed(4)}, ${v[2].toFixed(4)}) * dark * dark;
 
       // (2) guttering: everything outside the centre loses its colour.
       float gut = clamp(gutter01, 0.0, 1.0);
@@ -109,13 +60,15 @@ const GradeShader = {
       if (hurt > 0.0) {
         float pulse = 0.62 + 0.38 * sin(time * 9.0);
         float edge = smoothstep(0.45, 1.15, d);
-        col += vec3(${OXBLOOD[0].toFixed(4)}, ${OXBLOOD[1].toFixed(4)}, ${OXBLOOD[2].toFixed(4)}) * edge * hurt * pulse * 0.8 * max(vig, 0.2); // claude: edges only, and never a solid red fill where the vignette is black
+        col += vec3(${g[0].toFixed(4)}, ${g[1].toFixed(4)}, ${g[2].toFixed(4)}) * edge * hurt * pulse * 0.8 * max(vig, 0.2); // claude: edges only, and never a solid red fill where the vignette is black
       }
 
       // (4) lightning: cold blue-white lift, a little stronger out in the dark.
+      // the flare: what is there is lit warm, and a little light lies over all of it
+      col += (col * 2.2 + vec3(0.20, 0.105, 0.03)) * clamp(burst01, 0.0, 1.0);
       float flash = clamp(flash01, 0.0, 1.0);
       if (flash > 0.0) {
-        col += vec3(${MOONLIGHT[0].toFixed(4)}, ${MOONLIGHT[1].toFixed(4)}, ${MOONLIGHT[2].toFixed(4)}) * flash * (0.30 + 0.35 * dark);
+        col += vec3(${h[0].toFixed(4)}, ${h[1].toFixed(4)}, ${h[2].toFixed(4)}) * flash * (0.30 + 0.35 * dark);
       }
 
       // (5) film grain.
@@ -124,120 +77,4 @@ const GradeShader = {
 
       gl_FragColor = vec4(max(col, 0.0), 1.0);
     }
-  `
-};
-
-export function createStage(canvas) {
-  const renderer = new THREE.WebGLRenderer({
-    canvas,
-    antialias: false,
-    powerPreference: 'high-performance'
-  });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.0;
-  renderer.shadowMap.enabled = false;
-
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(FOG_HEX);
-  scene.fog = new THREE.FogExp2(FOG_HEX, FOG_DENSITY);
-
-  // Very weak cold fill so silhouettes barely read at the edge of the lantern.
-  const hemi = new THREE.HemisphereLight(0x3a4660, 0x000000, 0.06);
-  scene.add(hemi);
-
-  const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 120);
-  scene.add(camera); // viewmodels are children of the camera
-
-  const composer = new EffectComposer(renderer);
-  composer.setPixelRatio(renderer.getPixelRatio());
-
-  const renderPass = new RenderPass(scene, camera);
-  composer.addPass(renderPass);
-
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.8, 0.3, 0.8);
-  let bloomScale = 1, maxRatio = MAX_PIXEL_RATIO;
-  const bloomSize = bloom.setSize.bind(bloom);
-  bloom.setSize = (w, h) => bloomSize(Math.round(w * bloomScale), Math.round(h * bloomScale));
-  composer.addPass(bloom);
-
-  const grade = new ShaderPass(GradeShader);
-  composer.addPass(grade);
-
-  const output = new OutputPass();
-  composer.addPass(output);
-
-  const uniforms = grade.uniforms; // ShaderPass clones the shader's uniforms; this is the live set.
-  let elapsed = 0;
-
-  function resize(pixelRatio) { // claude: optional ratio for dynamic resolution
-    const w = Math.max(1, canvas.clientWidth || canvas.width || 1);
-    const h = Math.max(1, canvas.clientHeight || canvas.height || 1);
-
-    renderer.setPixelRatio(pixelRatio || Math.min(window.devicePixelRatio || 1, maxRatio));
-    renderer.setSize(w, h, false);
-
-    composer.setPixelRatio(renderer.getPixelRatio());
-    composer.setSize(w, h);
-
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-
-    uniforms.resolution.value.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
-  }
-
-  function setQuality(q) {
-    maxRatio = q.maxRatio;
-    bloom.enabled = q.bloom > 0;
-    bloomScale = q.bloom || 1;
-    resize();
-  }
-
-  function setPost(opts) {
-    if (!opts) return;
-    if (typeof opts.oil01 === 'number') uniforms.oil01.value = opts.oil01;
-    if (typeof opts.hurt01 === 'number') uniforms.hurt01.value = opts.hurt01;
-    if (typeof opts.flash01 === 'number') uniforms.flash01.value = opts.flash01;
-    if (typeof opts.gutter01 === 'number') uniforms.gutter01.value = opts.gutter01;
-    if (typeof opts.grain === 'number') uniforms.grain.value = opts.grain;
-  }
-
-  function setAmbient(colorHex, intensity) {
-    hemi.color.set(colorHex);
-    hemi.intensity = intensity;
-  }
-
-  function setFog(density, colorHex) {
-    if (typeof density === 'number') scene.fog.density = density;
-    if (colorHex !== undefined && colorHex !== null) {
-      scene.fog.color.set(colorHex);
-      if (scene.background && scene.background.isColor) scene.background.set(colorHex);
-    }
-  }
-
-  function render(dt) {
-    elapsed += (typeof dt === 'number' ? dt : 0);
-    uniforms.time.value = elapsed;
-    composer.render(typeof dt === 'number' ? dt : 0);
-  }
-
-  const onWindowResize = () => resize();
-  window.addEventListener('resize', onWindowResize);
-  resize();
-
-  return {
-    renderer,
-    scene,
-    camera,
-    composer,
-    setPost,
-    setQuality,
-    setFog,
-    setAmbient,
-    resize,
-    render
-  };
-}
-
-export default createStage;
+  `};function I(l){const t=new a.WebGLRenderer({canvas:l,antialias:!1,powerPreference:"high-performance"});t.setPixelRatio(Math.min(window.devicePixelRatio||1,P)),t.outputColorSpace=a.SRGBColorSpace,t.toneMapping=a.ACESFilmicToneMapping,t.toneMappingExposure=1,t.shadowMap.enabled=!1;const i=new a.Scene;i.background=new a.Color(w),i.fog=new a.FogExp2(w,L);const d=new a.HemisphereLight(3819104,0,.06);i.add(d);const s=new a.PerspectiveCamera(70,1,.05,120);i.add(s);const r=new C(t);r.setPixelRatio(t.getPixelRatio());const y=new E(i,s);r.addPass(y);const u=new $(new a.Vector2(1,1),.8,.3,.8);let m=1,p=P;const R=u.setSize.bind(u);u.setSize=(e,o)=>R(Math.round(e*m),Math.round(o*m)),r.addPass(u);const x=new U(G);r.addPass(x);const S=new _;r.addPass(S);const n=x.uniforms;let b=0;function f(e){const o=Math.max(1,l.clientWidth||l.width||1),c=Math.max(1,l.clientHeight||l.height||1);t.setPixelRatio(e||Math.min(window.devicePixelRatio||1,p)),t.setSize(o,c,!1),r.setPixelRatio(t.getPixelRatio()),r.setSize(o,c),s.aspect=o/c,s.updateProjectionMatrix(),n.resolution.value.set(o*t.getPixelRatio(),c*t.getPixelRatio())}function F(e){p=e.maxRatio,u.enabled=e.bloom>0,m=e.bloom||1,f()}function M(e){e&&(typeof e.oil01=="number"&&(n.oil01.value=e.oil01),typeof e.hurt01=="number"&&(n.hurt01.value=e.hurt01),typeof e.flash01=="number"&&(n.flash01.value=e.flash01),typeof e.burst01=="number"&&(n.burst01.value=e.burst01),typeof e.gutter01=="number"&&(n.gutter01.value=e.gutter01),typeof e.grain=="number"&&(n.grain.value=e.grain))}function D(e,o){d.color.set(e),d.intensity=o}function k(e,o){typeof e=="number"&&(i.fog.density=e),o!=null&&(i.fog.color.set(o),i.background&&i.background.isColor&&i.background.set(o))}function z(e){b+=typeof e=="number"?e:0,n.time.value=b,r.render(typeof e=="number"?e:0)}const O=()=>f();return window.addEventListener("resize",O),f(),{renderer:t,scene:i,camera:s,composer:r,setPost:M,setQuality:F,setFog:k,setAmbient:D,resize:f,render:z}}var H=I;export{I as createStage,H as default};
