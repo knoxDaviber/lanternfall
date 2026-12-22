@@ -20,6 +20,9 @@ export function skillRows(game, continues, saved = {}) {
 }
 export const sealed = (game) => (game?.streak?.hits || 0) === 0 && !(game?.continues > 0);
 
+/** Zoom that brings a page `need` px tall into a screen `have` px tall. */
+export const fitZoom = (zoom, need, have) => (need > have ? (zoom * have) / need : zoom);
+
 const CAUSE = { grabber: 'The Grabber. Shoot its head while it holds on.', hollow: 'A Hollow. Shoot it in its wind-up, or duck.', lurker: 'A Lurker. Shoot it in its wind-up.', shade: 'A Shade. Shine your lamp on it, then shoot.', sprinter: 'A Sprinter. Shoot it before its leap.', foreman: 'The Foreman. Break his lamp first.', barricade: 'The barricade. Duck, or shoot it down.', beam: 'The beam. Duck when it warns.', boss: 'The Wick-Mother. Hit her weak points when they open.' };
 /** One line: what did it and what beats it. */
 export function deathLine(by, type) {

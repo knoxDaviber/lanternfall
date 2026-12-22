@@ -861,6 +861,16 @@
 .lf-pop--head { font-size: calc(17px * var(--lf-ui, 1)); }
 .lf-cross { width: calc(28px * var(--lf-ui, 1)); height: calc(28px * var(--lf-ui, 1)); }
 
+/* results: everything on one screen, so the ledger runs in two columns */
+.lf-scr-layer[data-screen="results"] .lf-scr-page { max-width: 60rem; padding-top: 16px; padding-bottom: 12px; }
+.lf-scr-layer[data-screen="results"] .lf-scr-rule { margin: 10px 0; }
+.lf-scr-layer[data-screen="results"] .lf-scr-ledger { display: grid; grid-template-columns: 1fr 1fr; column-gap: 2.5rem; align-content: start; max-width: none; margin: 0 0 6px; }
+.lf-scr-layer[data-screen="results"] .lf-scr-row { padding: 4px 0 3px; }
+.lf-scr-layer[data-screen="results"] .lf-scr-rank-wrap { margin: 8px 0; }
+.lf-scr-layer[data-screen="results"] .lf-scr-rank { font-size: 88px; }
+.lf-scr-layer[data-screen="results"] .lf-scr-close { margin: 4px 0; }
+.lf-scr-layer[data-screen="results"] .lf-scr-foot { margin-top: 10px; padding-top: 8px; }
+
 /* menus use an arrow, not the body crosshair */
 .lf-scr-layer--on { cursor: default; }
 

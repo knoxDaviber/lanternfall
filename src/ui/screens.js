@@ -123,7 +123,7 @@ export function rankFor(score, continues = 0) {
 }
 
 import { routeSecrets } from '../core/game.js';
-import { rankWithHits, skillRows, sealed as sealedRun, deathLine } from '../core/results.js';
+import { rankWithHits, skillRows, sealed as sealedRun, deathLine, fitZoom } from '../core/results.js';
 
 /* --- factory ------------------------------------------------------------- */
 
@@ -544,6 +544,17 @@ export function createScreens(root, handlers) {
 
   /* --- results ---------------------------------------------------------- */
 
+  // one screen, no scrolling (user, 12-22): two columns in ui.css, and a small window shrinks the page
+  function fitResults() {
+    const page = current === 'results' && layer?.querySelector('.lf-scr-page');
+    if (!page) return;
+    page.style.zoom = '';
+    for (const part of page.children) part.style.zoom = '';
+    const need = layer.scrollHeight, have = layer.clientHeight;
+    if (need > have) for (const part of page.parentNode.children) part.style.zoom = fitZoom(parseFloat(getComputedStyle(part).zoom) || 1, need, have).toFixed(3);
+  }
+  addEventListener('resize', () => setTimeout(fitResults, 0));
+
   function showResults(game, chapterDef, hasNext) {
     present('results', (page, host) => {
       const score = (game && game.score) || {};
@@ -591,6 +602,7 @@ export function createScreens(root, handlers) {
       const { foot } = goLine(host, 'results', 'Click anywhere to go on', hasNext ? () => { if (typeof h.onNext === 'function') h.onNext(); } : quit);
       if (hasNext) foot.appendChild(link('Back to the surface', 'lf-scr-side', quit));
     });
+    fitResults();
   }
 
   return { showTitle, showChapters, showPause, showDeath, showResults, showNotice, hideAll, confirm: () => press({ type: 'pad' }) };
