@@ -1,5 +1,6 @@
 // Blender-built props (assets/models/*.glb, from assets/src/*.py) scattered along the track per set.
 // Missing models are skipped silently, so the game runs without them.
+import { passageSpans, inPassage } from '../core/passage.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { applyGrime } from './grime.js';
@@ -59,6 +60,7 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
   for (const ch of String(level.id)) seed = (seed * 31 + ch.charCodeAt(0)) | 0;
   const rnd = mulberry32(seed ^ 0x9e3779b9);
 
+  const spans = passageSpans(level.fork, pts.reduce((n, p, i) => (i ? n + p.distanceTo(pts[i - 1]) : 0), 0));
   // Slots every SPACING metres along the polyline, both sides; skip the first 6 m.
   const slots = [];
   const step = SPACING[set] || 6;
@@ -70,6 +72,7 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
     const right = new THREE.Vector3(-dir.z, 0, dir.x);
     while (next <= acc + len) {
       const p = a.clone().lerp(b, (next - acc) / len);
+      if (inPassage(spans, next, 1)) { next += step; continue; } // A4: nothing lies in a passage
       for (const side of [-1, 1]) slots.push({ p, dir, right, side });
       next += step;
     }
@@ -84,7 +87,11 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
       if (r < c) return { ...s, name, lat: lo + rnd() * (hi - lo), face, jitter: rnd() };
     }
     return null;
-  }).filter(Boolean);
+  }).filter((s) => {
+    if (!s) return false;
+    const at = s.p.clone().addScaledVector(s.right, s.side * s.lat); // B11: nothing grows through a painted board or a fallen sign
+    return !(level.boards || []).some((b) => Math.hypot(at.x - b.pos[0], at.z - b.pos[2]) < 4) && !(level.litter || []).some((b) => Math.hypot(at.x - b.pos[0], at.z - b.pos[2]) < 1.2);
+  });
 
   // F6 (4)/(5): barred doors on half the fronts, a lit upstairs window on one in six; the house nearest a rescue is always lit
   const fronts = [];
@@ -193,9 +200,9 @@ export function createProps(scene, level, set, occluders, houseSlots = []) {
     const g = new THREE.Group();
     g.position.set(st.scare.pos[0], st.scare.pos[1], st.scare.pos[2]);
     g.rotation.y = st.scare.yaw;
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.8, 0.3), new THREE.MeshStandardMaterial({ color: 0x5a5148, roughness: 1 }));
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(2.4, 4, 0.3), new THREE.MeshStandardMaterial({ color: 0x5a5148, roughness: 1 }));
     const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.5), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.3, 0.5), toneMapped: false }));
-    glow.position.z = 0.16;
+    glow.position.z = 0.16; // the wall is 4 m high and its foot is on the ground (window at 2 m)
     const fig = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 1.2), new THREE.MeshBasicMaterial({ color: 0xe8e4dc, transparent: true, opacity: 0, toneMapped: false }));
     fig.position.set(-0.4, -0.15, 0.17);
     const bar = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 1.5), new THREE.MeshBasicMaterial({ color: 0x2a2018 }));

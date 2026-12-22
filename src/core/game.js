@@ -34,6 +34,7 @@ import { shootCrawl, flareCrawl } from './crawl.js';
 import { makePursuer, hitPursuer, flarePursuer, updatePursuer } from './pursuer.js';
 import { stepBlackout, darkWith } from './blackout.js';
 import { makeWeak, updateWeak, hitWeak } from './weak.js';
+import { PASS } from './goals.js';
 import { makeRail, makeRider, sampleRail, updateRider, releaseRider } from './rail.js';
 import {
   PLAYER,
@@ -105,7 +106,7 @@ const SLOWMO_FACTOR = 0.3;
 const WINDUP_PUSH = 1.5; // P7: a shot in the wind-up throws the enemy back
 const WINDUP_SLOW = 0.3, WINDUP_SLOW_FACTOR = 0.5;
 /** Seconds of 'clearing' after a stop is cleared / times out. */
-const CLEAR_TIME = 0.6;
+const CLEAR_TIME = 0.45; // B7: moving within half a second
 const CLEAR_TIME_TIMEOUT = 1.0;
 /** Slow-motion duration after a stop is cleared. */
 const CLEAR_SLOWMO = 0.6;
@@ -167,7 +168,7 @@ export const HARD = { enemyTime: 1.25, dmg: 1.4, extraBurn: 0.2 };
 export const EASY = { enemyTime: 0.85, dmg: 0.7, burnRefund: 0.15 };
 export function makeGame(level, seed = 1, oil = PLAYER.maxOil, opts = {}) {
   const rng = mulberry32(seed);
-  const rail = makeRail(level.points, level.stops, level.speed);
+  const rail = makeRail(level.points, level.stops, level.speed, level.tail);
   return {
     seed,
     rng,
@@ -187,6 +188,8 @@ export function makeGame(level, seed = 1, oil = PLAYER.maxOil, opts = {}) {
     runaway: null, // the runaway cart (core/runaway.js), set on the ride to a stop with `runaway`
     blackout: 0, // 0..1, the chapel blackout (core/blackout.js)
     ran: -1, // stop whose runaway has started
+    passing: null, // B7: { index, t0 } while the cart rolls through an empty stop
+    route: 'main', // A3: 'side' once the switch at the fork is shot
     pursuer: null, // the Pursuer (core/pursuer.js), alive on the ride to a stop with `pursuer`
     pur: -1, // stop whose pursuer has started
     weak: null, // the boss's weak points (core/weak.js)
@@ -197,7 +200,7 @@ export function makeGame(level, seed = 1, oil = PLAYER.maxOil, opts = {}) {
     streak: makeStreak(),
     stopStats: null,
     finds: 0,
-    findsTotal: level.stops.reduce((n, st) => n + (st.finds || []).filter((f) => !String(f.id).startsWith('pickup-')).length, 0) + (level.secrets?.length || 0),
+    findsTotal: countFinds(level),
     nextId: 1,
     boss: null,
     hard: !!opts.hard,
@@ -320,6 +323,68 @@ function handOver(s, events) {
     s.enemies = s.enemies.map((x) => (x.id === e.id ? { ...x, state: 'gift', t: 0 } : x));
     lampSaved(s, e, events);
   }
+}
+
+/** A5: what lies at `u` can be had on this way. Before the fork (route unknown: null) everything counts. */
+function onRoute(level, u, route) {
+  const mid = level.fork?.mid;
+  if (!mid || !route) return true;
+  const only = u > mid[0] && u < mid[1] ? 'side' : u > mid[1] && u < mid[2] ? 'main' : null;
+  return !only || only === route;
+}
+export const routeSecrets = (level, route = null) => (level.secrets || []).filter((x) => onRoute(level, x.u0, route));
+const countFinds = (level, route = null) => level.stops.reduce((n, st) => n + (onRoute(level, st.u, route) ? (st.finds || []).filter((f) => !String(f.id).startsWith('pickup-')).length : 0), 0) + routeSecrets(level, route).length;
+
+function stopBraziers(stop) {
+  return (stop?.braziers || []).map((b) => ({ id: b.id, center: [b.center[0], b.center[1], b.center[2]], radius: b.radius || 0 }));
+}
+
+function addFinds(s, stop) {
+  for (const x of stop?.finds || []) {
+    const gun = String(x.id).startsWith('pickup-') ? (x.kind === 'ammo' ? 'scattergun' : x.kind === 'lever' ? 'lever' : null) : null;
+    s.projectiles = s.projectiles.concat([{ ...makeDrop(x.id, x.pos, 0, 'find'), find: x, ...(gun && { crate: gun }) }]);
+  }
+}
+
+/** A3: in the middle of a passage the cart is moved to the middle of the next one its way uses. */
+function jumpFork(s, before, events) {
+  const fork = s.level.fork;
+  if (!fork) return false;
+  const side = s.route === 'side', len = s.rail.length;
+  const from = fork.mid[side ? 1 : 0], to = fork.mid[side ? 2 : 1];
+  if (!(before < from * len && s.rider.u * len >= from * len)) return false;
+  s.rider = { ...s.rider, u: s.rider.u + to - from, stopIndex: side ? fork.rejoin : fork.side[1] + 1 };
+  s.projectiles = [];
+  s.findsTotal = countFinds(s.level, s.route); // A5: the way is settled
+  s.routeSet = true;
+  events.push({ type: 'jump', from: sampleRail(s.rail, from).pos, to: sampleRail(s.rail, to).pos });
+  return true;
+}
+
+/** B7: a stop with nothing to do is rolled through. Its sight and its finds live while the cart is near its point. */
+function updatePass(s, before, events) {
+  const i = s.rider.stopIndex, stop = s.level.stops?.[i], len = s.rail.length;
+  if (s.passing && s.passing.index !== i) {
+    const old = s.level.stops[s.passing.index];
+    s.projectiles = s.projectiles.filter((p) => !(old.finds || []).some((f) => f.id === p.id));
+    s.braziers = [];
+    s.passing = null;
+  }
+  if (!stop) return;
+  const now = s.rider.u * len, at = stop.u * len;
+  if (stop.pass) {
+    if (!s.passing && now >= at - PASS.before) {
+      s.passing = { index: i, t0: s.t };
+      s.braziers = stopBraziers(stop);
+      s.stopStats = { index: i, t0: s.t, clock: 0, shots: s.score.shots, hits: s.score.hits, damage: 0, pts0: s.score.score }; // the scare sights time from it
+      addFinds(s, stop);
+      events.push({ type: 'passStart', index: i });
+    }
+    if (before < at && now >= at) { // what a parked stop did on arrival and this one still owes
+      events.push({ type: 'passLamp', index: i });
+      if (s.pursuer) { events.push({ type: 'pursuerGone' }); s.pursuer = null; }
+    }
+  } else if (stop.frame === 'back' && before < at - 6 && now >= at - 6) events.push({ type: 'behind' });
 }
 
 /** B9: his lamp is out (`by` you or them). He will be a Hollow, and the stop waits for it. */
@@ -553,7 +618,7 @@ export function updateGame(g, dt, input) {
 
   // 6. Rider / phase machine.
   if (s.phase === 'riding') {
-    const before = s.rider.u * s.rail.length;
+    let before = s.rider.u * s.rail.length;
     const rs = s.level.stops?.[s.rider.stopIndex];
     if (rs?.runaway && s.ran !== s.rider.stopIndex && s.rider.state === 'moving') {
       s.ran = s.rider.stopIndex;
@@ -573,7 +638,11 @@ export function updateGame(g, dt, input) {
       for (const ev of ru.events) crashRunaway(s, ev, events);
     }
     if (rs?.posts) rdt *= 0.6; // the walk: slowly past the lamp posts
+    const ahead = s.level.stops?.[s.rider.stopIndex];
+    if (s.passing && !ahead?.posts) rdt *= PASS.slow;
     s.rider = updateRider(s.rider, s.rail, rdt);
+    if (jumpFork(s, before, events)) before = s.rider.u * s.rail.length; // nothing on the skipped metres happens
+    updatePass(s, before, events);
     if (s.pursuer) {
       const pu = updatePursuer(s.pursuer, simDt, { ducked: s.player.duck >= 0.5, oil: s.player.oil });
       s.pursuer = pu.pursuer;
@@ -617,11 +686,7 @@ export function updateGame(g, dt, input) {
       const index = s.rider.stopIndex;
       const stop = (s.level.stops && s.level.stops[index]) || null;
       s.director = startStop(s.director, index);
-      s.braziers = (stop && stop.braziers) ? stop.braziers.map((b) => ({
-        id: b.id,
-        center: [b.center[0], b.center[1], b.center[2]],
-        radius: b.radius || 0,
-      })) : [];
+      s.braziers = stopBraziers(stop);
       s.phase = 'stop';
       s.projectiles = s.projectiles.filter((p) => !p.crate); // a crate left behind is gone
       s.pieces = (stop?.events || []).map(makeEvent);
@@ -629,10 +694,7 @@ export function updateGame(g, dt, input) {
       s.innocentShot = false;
       for (const d of stop?.countdowns || []) { const r = startCountdown({ ...makeCountdown(d), dmg: d.dmg || 0, reward: d.reward || 0 }); s.counts.push(r.countdown); events.push(...r.events); }
       s.stopStats = { index, t0: s.t, clock: (stop && stop.clock) || 60, shots: s.score.shots, hits: s.score.hits, damage: 0, pts0: s.score.score };
-      for (const x of stop?.finds || []) {
-        const gun = String(x.id).startsWith('pickup-') ? (x.kind === 'ammo' ? 'scattergun' : x.kind === 'lever' ? 'lever' : null) : null;
-        s.projectiles = s.projectiles.concat([{ ...makeDrop(x.id, x.pos, 0, 'find'), find: x, ...(gun && { crate: gun }) }]);
-      }
+      addFinds(s, stop);
       if (stop && stop.boss) { s.boss = makeBoss(stop.boss.pos, s.rng); s.weak = makeWeak(); } // claude: boss stop
       events.push({ type: 'stopStart', index, boss: !!(stop && stop.boss) });
     } else if (s.rider.state === 'done') {
@@ -1009,6 +1071,16 @@ function shot(g, hit, aim) {
     s.pursuer = res.pursuer;
     s.score = res.events.some((e) => e.type === 'pursuerHurt') ? onHit(s.score) : onMiss(s.score);
     events.push(...res.events);
+    return { game: s, events };
+  }
+
+  if (hit.kind === 'switch') { // A3: the points lever, on the ride up to the table and while the cart rolls past it
+    const at = s.level.fork?.at;
+    const here = at !== undefined && s.rider.stopIndex === at;
+    if (!here || s.route === 'side') { s.score = onMiss(s.score); events.push({ type: 'miss' }); return { game: s, events }; }
+    s.route = 'side';
+    s.score = onHit(s.score);
+    events.push({ type: 'switch' });
     return { game: s, events };
   }
 

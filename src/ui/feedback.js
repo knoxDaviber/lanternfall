@@ -13,6 +13,7 @@ export function classifyShot(events) {
   if (has('heartShielded')) return { kind: 'blocked', text: 'Shielded. It can only be hurt in the light' };
   if (has('heartChip')) return { kind: 'blocked', text: 'Wax. Wait for her chest to open' };
   if (has('heartBroken')) return { kind: 'kill', text: 'Heart broken' };
+  if (has('switch')) return { kind: 'hit' };
   if (has('miss')) return { kind: 'miss' };
   const hurt = events.find((e) => e.type === 'hurt');
   return hurt ? { kind: 'hit', zone: hurt.zone || 'body' } : { kind: 'hit' };

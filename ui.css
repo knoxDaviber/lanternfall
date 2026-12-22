@@ -911,3 +911,14 @@ body.lf-touch .lf-menuhint { display: none; }
 .lf-oil--life { animation: lf-oil-life 2s ease-in-out infinite; transform-origin: left bottom; }
 .lf-oil--still { transform: scale(1.22); transform-origin: left bottom; filter: brightness(1.5); }
 @keyframes lf-oil-life { 0%, 100% { transform: scale(1.35); filter: brightness(1.9); } 50% { transform: scale(1.08); filter: brightness(1.1); } }
+
+/* B7: the goal of a stop */
+.lf-goal { position: absolute; top: 12vh; left: 50%; transform: translateX(-50%); white-space: nowrap; opacity: 0; transition: opacity .2s; pointer-events: none; font: calc(46px * var(--lf-ui, 1)) var(--lf-serif); letter-spacing: .12em; color: #ffe2a8; text-shadow: 0 0 12px #000, 0 2px 3px #000; }
+.lf-goal--on { opacity: 1; }
+.lf-goal-mark { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.lf-goal-mark[hidden] { display: none; }
+.lf-goal-mark::before { content: ''; position: absolute; left: -13px; top: -34px; width: 20px; height: 20px; border: 3px solid #fff4d8; background: #fff4d888; transform: rotate(45deg); box-shadow: 0 0 10px #000, 0 0 12px #fff4d8; animation: lf-goal-bob .9s ease-in-out infinite alternate; }
+@keyframes lf-goal-bob { from { margin-top: -5px; } to { margin-top: 5px; } }
+
+/* B8: into the mine */
+.lf-dark { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; }

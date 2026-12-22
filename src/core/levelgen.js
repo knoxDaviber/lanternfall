@@ -23,8 +23,9 @@
 
 import { add, dist, len, norm, scale, sub } from './vec.js';
 import { makeRail } from './rail.js';
+import { isPass, aimLook, levelLook } from './goals.js';
 import { placeSecret, windowMetres } from './secrets.js';
-import { placeBoard } from './boards.js';
+import { placeBoard, placeLitter } from './boards.js';
 import { ENEMY_TYPES, HOLLOW_RUN } from './enemies.js';
 import { floorAt, fixSpawn, isFree, segmentBlocked, pullToTrack } from './layout.js';
 import { planEntry } from './entry.js';
@@ -104,6 +105,9 @@ export function localToWorld(origin, ahead, p) {
   return add(o, add(add(scale(right, pr), scale(UP, pu)), scale(dir, pa)));
 }
 
+/** B8: ground, houses and rail that run on past the point where the chapter is complete. */
+const RUNOFF = 55;
+
 /**
  * buildTrack(track) → { points, stopPoints:[{ index, def }] }
  * Walks the track: start [0,0,0], heading 0 (-z). Each segment is split into
@@ -120,6 +124,7 @@ function buildTrack(track) {
 
   const points = [[0, 0, 0]];
   const stopPoints = [];
+  const passages = []; // A3: [first point, last point] of each covered passage, in order
   let pos = [0, 0, 0];
   let heading = START_HEADING;
 
@@ -140,12 +145,14 @@ function buildTrack(track) {
       points.push([pos[0], pos[1], pos[2]]);
     }
 
+    if (seg && seg.passage) passages[seg.passage - 1] = [points.length - 1 - steps, points.length - 1];
+
     if (seg && seg.stop) {
       stopPoints.push({ index: points.length - 1, def: seg.stop });
     }
   }
 
-  return { points, stopPoints };
+  return { points, stopPoints, passages };
 }
 
 /** Cumulative chord distance at every point index. */
@@ -323,7 +330,7 @@ export function compileChapter(def, { variant = 0 } = {}) {
   if (!def || typeof def !== 'object') {
     throw new Error('compileChapter: def must be an object');
   }
-  const { points, stopPoints } = buildTrack(def.track);
+  const { points, stopPoints, passages } = buildTrack([...def.track, { len: RUNOFF }]);
 
   // Built per spec so the geometry is validated (makeRail throws on < 2 points)
   // and its arc length is available as a degenerate fallback.
@@ -366,8 +373,10 @@ export function compileChapter(def, { variant = 0 } = {}) {
       lookAt: localToWorld(frame.origin, frame.ahead, look),
       fov,
       clock: num(sdef.clock), // Assumption: a missing clock means 0 (no time pressure)
-      spawns: compileSpawns(layout.halfWidth ? withFlank(sdef.spawns, def.flank, stops.length, sdef.clock) : sdef.spawns, frame.origin, frame.ahead, layout, view, { points, index: sp.index }),
+      spawns: compileSpawns(layout.halfWidth ? withFlank(sdef.spawns, def.flank, sdef.flankIndex ?? stops.length, sdef.clock) : sdef.spawns, frame.origin, frame.ahead, layout, view, { points, index: sp.index }),
     };
+    if (isPass(sdef)) stop.pass = true; // B7
+    stop.lookAt = levelLook(frame.origin, stop.lookAt);
     if (sdef.frame) stop.frame = sdef.frame;
     if (sdef.intent) stop.intent = sdef.intent;
     if (sdef.hold) stop.hold = true; // P5: spawns keep their authored times
@@ -427,6 +436,7 @@ export function compileChapter(def, { variant = 0 } = {}) {
     if (sdef.runaway) stop.runaway = { ...sdef.runaway };
     if (sdef.pursuer) stop.pursuer = { ...sdef.pursuer };
     if (sdef.boss) stop.boss = { pos: localToWorld(frame.origin, frame.ahead, sdef.boss.at || [0, 0, 14]) };
+    stop.lookAt = aimLook(frame.origin, stop); // B7: the view only leaves the rail toward something that is there
     stops.push(stop);
   }
 
@@ -442,11 +452,23 @@ export function compileChapter(def, { variant = 0 } = {}) {
 
   const boards = (def.boards || []).map((x) => placeBoard(rail, layout, stops, x, def.set)); // B10: painted boards on the rides
 
+  // A4: the points lever beside the table: 3.2 m left of the rail, 2.6 m past the stop, its face to the coming cart
+  let fork = null;
+  if (def.fork) {
+    const i = stopPoints[def.fork.at].index, { pos, dir } = alongTrack(points, i, 2.6), c = add(pos, scale(norm(cross(dir, UP)), -3.2));
+    const back = sub(behindTrack(points, i, 7).pos, c);
+    fork = { ...def.fork, mid: passages.map(([a, b]) => (cum[a] + cum[b]) / 2 / total), lever: { pos: [c[0], floorAt(layout, c[0], c[2]), c[2]], yaw: Math.atan2(back[0], back[2]) } };
+  }
+
+  const litter = placeLitter(rail, layout, def.litter || 0, def.set, [...boards, ...secrets, ...(fork ? [fork.lever] : [])], fork ? fork.mid : []);
+
   return {
     id: def.id,
     name: def.name,
+    ...(litter.length ? { litter } : {}),
     ...(boards.length ? { boards } : {}),
     ...(secrets.length ? { secrets } : {}),
+    ...(fork ? { fork } : {}),
     outdoor: Boolean(def.outdoor),
     flooded: Boolean(def.flooded), // mine set under black water: no amber lamps, a water plane, mist
     dmgScale: def.dmgScale ?? 1,
@@ -455,6 +477,8 @@ export function compileChapter(def, { variant = 0 } = {}) {
     dropScale: def.dropScale ?? 1, // P4-12: per-chapter oil-drop size, the knob of the oil curve
     speed: num(def.speed),
     points,
+    tail: RUNOFF,
+    ...(def.mouth ? { mouth: true } : {}),
     layout,
     stops,
     dark: def.dark || [0, 0],

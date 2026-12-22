@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { outlineHull } from './rim.js';
 import { crateMesh } from './guncrate.js';
 import { playerPos } from '../core/game.js';
+import { passageSpans, inPassage } from '../core/passage.js';
 
 const GLOW_CAP = 3000;
 const DUST_CAP = 3000;
@@ -302,6 +303,13 @@ export function createFx(scene, camera) {
     }
   }
 
+  // A4: the cart jumped from one passage to the next: what is in the air goes with it
+  function carry(from, to) {
+    const d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    if (rain) for (let i = 0; i < rainPos.length; i++) rainPos[i] += d[i % 3];
+    for (let i = 0; i < dust.pos.length; i++) dust.pos[i] += d[i % 3];
+  }
+
   function updateRain(dt) {
     if (!rain) return;
     for (let i = 0; i < RAIN_COUNT; i++) {
@@ -479,6 +487,7 @@ export function createFx(scene, camera) {
 
   function onEvent(ev, game) {
     switch (ev.type) {
+      case 'jump': carry(ev.from, ev.to); break;
       case 'crawlStep': case 'crawlDust': case 'crawlDrop': case 'crawlFlare': { // grit shakes loose where it runs on the roof
         if (!ev.pos) break;
         const [x, y, z] = ev.pos, n = ev.type === 'crawlStep' || ev.type === 'crawlDust' ? 7 : 14;
@@ -596,7 +605,7 @@ export function createFx(scene, camera) {
     updateSystem(reek, dt);
     updateDust(dt);
     updateMotes();
-    if (rain) updateRain(dt);
+    if (rain) { updateRain(dt); rain.visible = !inPassage(passageSpans(game.level.fork, game.rail.length), game.rider.u * game.rail.length); } // A4: no rain under a roof
     updateDebris(dt);
   }
 

@@ -3,6 +3,8 @@
 //  - level.points is an array of {x,y,z} (or [x,y,z]); level.id is a string seed.
 //  - level.stops[i].braziers is [{ id, center:[x,y,z], radius }].
 //  - core/light.js exports lightningActive(game) -> boolean (art-review item 3).
+import { createMouth } from './mouth.js';
+import { createPassages } from './passage.js';
 import * as THREE from 'three';
 import { doorShell, closeGaps } from '../core/facades.js';
 import { outlineHull } from './rim.js';
@@ -130,6 +132,8 @@ export function buildWorld(scene, level, set, opts = {}) {
     segs.push({ a, b, dir, len, perp: V(0, 0, 0).crossVectors(dir, UP).normalize(), mid: V(0, 0, 0).addVectors(a, b).multiplyScalar(0.5) });
   }
   const totalLen = segs.reduce((s, g) => s + g.len, 0);
+  const endD = totalLen - (level.tail || 0); // B8: where the chapter is over; the ground runs on past it
+  const mouthD = level.mouth ? endD - 3 : Infinity, lastStopD = (level.stops?.at(-1)?.u || 0) * totalLen;
   // yaw then pitch, never roll (setFromUnitVectors rolls anything heading near -Z on a slope)
   const quatTo = (dir) => new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)), Math.atan2(dir.x, dir.z), 0, 'YXZ'));
   function place(geo, pos, dir, scale) {
@@ -362,6 +366,7 @@ export function buildWorld(scene, level, set, opts = {}) {
     for (let d = 5; d < Math.max(6, totalLen - 20); d += 5 + rnd() * 2) {
       side = -side;
       const f = frameAt(d);
+      if (d > mouthD - 15) continue; // B8: the gate, its walls and the rock stand here
       const gap = rnd() < 0.25; // every ~4th slot reads as a gap
       if (gap && stopDs.some((sd) => Math.abs(sd - d) < 25)) continue; // filled below
       if (gap) {
@@ -411,11 +416,18 @@ export function buildWorld(scene, level, set, opts = {}) {
       }
     }
 
+    if (level.mouth) for (const sd of [-1, 1]) for (let d = lastStopD + 14; d < mouthD - 2; d += 5.5) {
+      const gf = frameAt(d), base = lateral(d, sd * 9.2, 0);
+      const fd = V(0, 0, 0).subVectors(gf.pos, base).setY(0).normalize();
+      townShell(base, quatTo(fd), 5.6, 6 + rnd() * 3, 4, rnd() < 0.5 ? M.dark : M.timber, true);
+    }
+
     // ---- second row: taller silhouettes 14-22 m out, no windows
     let side2 = rnd() < 0.5 ? -1 : 1;
     for (let d = 8; d < Math.max(9, totalLen - 24); d += 9 + rnd() * 5) {
       side2 = -side2;
       const f = frameAt(d);
+      if (d > mouthD - 8) continue;
       const w = 5 + rnd() * 4, h = 9 + rnd() * 6, dp = 5 + rnd() * 3;
       const base = lateral(d, side2 * (14 + rnd() * 8), 0);
       const faceDir = V(0, 0, 0).subVectors(f.pos, base); faceDir.y = 0; faceDir.normalize();
@@ -424,7 +436,7 @@ export function buildWorld(scene, level, set, opts = {}) {
 
     // crooked gravestones near the end
     for (let i = 0; i < 10; i++) {
-      const d = totalLen * (0.7 + rnd() * 0.28);
+      const d = Math.min(mouthD - 16, endD * (0.7 + rnd() * 0.28));
       const p = lateral(d, (rnd() < 0.5 ? -1 : 1) * (5 + rnd() * 8), 0);
       const g = box(0.6, 0.9 + rnd() * 0.4, 0.12);
       g.rotateZ((rnd() - 0.5) * 0.5); g.rotateY(rnd() * Math.PI);
@@ -434,7 +446,7 @@ export function buildWorld(scene, level, set, opts = {}) {
 
     // mine headframe far ahead near the end: A-frame of beams + wheel, ~14 m
     {
-      const f = frameAt(totalLen - 26);
+      const f = frameAt(endD - 26);
       const base = f.pos.clone().addScaledVector(f.perp, 30).addScaledVector(f.dir, 18);
       const yaw = quatTo(V(0, 0, 0).subVectors(f.pos, base).setY(0).normalize());
       const m4 = new THREE.Matrix4().compose(base, yaw, V(1, 1, 1));
@@ -460,8 +472,8 @@ export function buildWorld(scene, level, set, opts = {}) {
     }
 
     // church at the very end of the track, facing the rail, larger than before
-    {
-      const f = frameAt(totalLen);
+    if (!level.mouth) {
+      const f = frameAt(endD);
       const base = f.pos.clone().addScaledVector(f.perp, 30).addScaledVector(f.dir, 34);
       const faceDir = V(0, 0, 0).subVectors(f.pos, base); faceDir.y = 0; faceDir.normalize();
       const yaw = quatTo(faceDir);
@@ -626,6 +638,7 @@ export function buildWorld(scene, level, set, opts = {}) {
     const nF = Math.floor(totalLen / 6);
     for (let i = 0; i <= nF; i++) {
       const d = i * 6 + rnd() * 1.5; const f = frameAt(d);
+      if (level.boards?.some((b) => Math.hypot(f.pos.x - b.pos[0], f.pos.z - b.pos[2]) < 9)) continue; // B11: no frame stands in front of a painted board
       for (const s of [-1, 1]) {
         const p = f.pos.clone().addScaledVector(f.perp, s * 2.7);
         const post = box(0.26, 3.4, 0.26); post.translate(p.x, p.y + 1.7, p.z);
@@ -763,23 +776,27 @@ export function buildWorld(scene, level, set, opts = {}) {
         dynamic.water.push({ mesh: l, light: true, base: 1.4, phase: rnd() * 6 });
       }
     }
-    // altar near the end
+    // the chancel the ride ends at: a screen with a way through for the rails (B8: it was a blank slab on the rail)
     {
-      const f = frameAt(totalLen - 4);
-      const p = f.pos.clone().addScaledVector(f.dir, 4);
-      const table = box(3, 1.1, 1.2); table.translate(p.x, p.y + 0.55, p.z);
-      const step = box(4.2, 0.25, 2.2); step.translate(p.x, p.y + 0.12, p.z);
-      add(M.stone, mergeGeometries([table, step]), true);
-      const reredos = box(3.4, 4.5, 0.3); reredos.translate(p.x, p.y + 2.2, p.z + 1.4);
-      add(M.dark, reredos, true);
+      const f = frameAt(endD + 9), yaw = quatTo(f.dir);
+      const at = (m, w, h, d, x, y, z) => add(m, place(box(w, h, d).translate(x, y, z), f.pos, f.dir), false);
+      for (const s of [-1, 1]) {
+        at(M.stone, 2.4, 1.1, 1.2, s * 2.7, 0.55, -1.4);
+        at(M.dark, 2.6, 4.6, 0.4, s * 2.9, 2.3, 0);
+        at(M.stone, 0.45, 5.6, 0.6, s * 1.6, 2.8, 0);
+        at(M.lancet, 0.7, 2.4, 0.05, s * 2.9, 2.7, -0.24);
+        for (const x of [2.0, 2.7, 3.4]) { at(M.candle, 0.07, 0.35, 0.07, s * x, 1.27, -1.4); at(M.flame, 0.07, 0.11, 0.07, s * x, 1.52, -1.4); }
+      }
+      at(M.stone, 3.7, 0.5, 0.6, 0, 5.2, 0);
+      at(M.lancet, 0.9, 1.8, 0.1, 0, 6.5, 0);
     }
     // ---- art review item 5: one cold lancet window high on the LEFT wall
     // (perp = dir x up is the right-hand side, so the left wall sits at -perp),
     // mid-nave, 7 m up, with a spot shaft onto the stones.
     // Light budget: 6 candle points (above) + 1 spot here = 7, under the cap of 8.
     {
-      const f = frameAt(totalLen * 0.5);
-      const wall = lateral(totalLen * 0.5, -6.0, 0);
+      const f = frameAt(endD * 0.5);
+      const wall = lateral(endD * 0.5, -6.0, 0);
       const winPos = V(wall.x, wall.y + 7, wall.z); // centre of the 1.2 x 4 m pane
       const inward = V(0, 0, 0).subVectors(f.pos, winPos).setY(0).normalize();
       const yaw = quatTo(inward); // local +Z faces into the nave
@@ -851,9 +868,15 @@ export function buildWorld(scene, level, set, opts = {}) {
         group.add(haze);
       }
     }
+    if (typeof document !== 'undefined') {
+      const f = frameAt(endD + 22);
+      dynamic.dawn = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(hazeCanvas()), color: 0xffd9a0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      dynamic.dawn.position.copy(f.pos).setY(f.pos.y + 2.5); dynamic.dawn.scale.set(26, 18, 1); dynamic.dawn.visible = false;
+      group.add(dynamic.dawn);
+    }
     // glowing-dead giant lamp near the end
     {
-      const f = frameAt(totalLen - 6);
+      const f = frameAt(endD - 6);
       const p = f.pos.clone().addScaledVector(f.perp, 9);
       const parts = [];
       const base = new THREE.CylinderGeometry(1.6, 2.2, 1.2, 8); base.translate(p.x, p.y + 0.6, p.z); parts.push(base);
@@ -927,6 +950,8 @@ export function buildWorld(scene, level, set, opts = {}) {
     if (g.userData.occludes && !occluders.includes(g) && g.geometry === undefined) { /* noop */ }
 
   // ---- API ---------------------------------------------------------------
+  const passages = level.fork ? createPassages({ group, level, frameAt, quatTo, total: totalLen, occluders }) : null;
+
   let t = 0;
   function setBrazierLit(id) {
     const b = braziers.get(id);
@@ -941,8 +966,13 @@ export function buildWorld(scene, level, set, opts = {}) {
     group.add(l); b.light = l;
   }
 
+  const mouth = level.mouth ? createMouth({ group, M, mats, quatTo, stops: level.stops.length, gate: frameAt(lastStopD + 22), mouth: frameAt(mouthD) }) : null;
+
   function update(dt, game, calmFlash) {
     t += dt;
+    mouth?.update(dt, game);
+    const bang = !!passages?.update(dt, game);
+    if (dynamic.dawn) dynamic.dawn.visible = !!game && game.rider.stopIndex >= level.stops.length;
     for (const w of dynamic.mist || []) { w.m.position.x = w.x + w.ax * Math.sin(t * 0.25 + w.ph) * 1.5; w.m.position.z = w.z + w.az * Math.sin(t * 0.25 + w.ph) * 1.5; }
     if (dynamic.rings) for (let i = dynamic.rings.length - 1; i >= 0; i--) {
       const r = dynamic.rings[i]; r.age += dt;
@@ -968,7 +998,7 @@ export function buildWorld(scene, level, set, opts = {}) {
       g.geo.attributes.position.needsUpdate = true;
     }
     if (dynamic.face && game) { // galleries stop 7: the water climbs over the rail and holds; the face under it opens its eyes
-      const fc = dynamic.face, here = game.phase === 'stop' && game.rider.stopIndex === fc.stop && game.stopStats;
+      const fc = dynamic.face, here = (game.phase === 'stop' || game.passing) && game.rider.stopIndex === fc.stop && game.stopStats;
       const tt = here ? game.t - game.stopStats.t0 : -1;
       if (here) fc.leave = -1; else if (fc.leave >= 0 || fc.seen) fc.leave = fc.leave < 0 ? 0 : fc.leave + Math.min(0.1, dt);
       if (here) fc.seen = true;
@@ -996,10 +1026,12 @@ export function buildWorld(scene, level, set, opts = {}) {
       }
       moon.intensity = target;
     }
+    return bang;
   }
 
   function dispose() {
     scene.remove(group);
+    passages?.dispose();
     group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     for (const m of mats) m.dispose();
     flameGeo.dispose();

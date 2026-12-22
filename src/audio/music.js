@@ -10,7 +10,7 @@ export function musicInput(g, set) {
   const live = (g.enemies || []).filter((e) => e.alive && e.state !== 'waiting');
   const boss = !!g.boss?.alive;
   const stop = g.level?.stops?.[g.rider?.stopIndex];
-  const hush = !boss && (g.level?.stops?.some((s, i) => s.posts && g.rider.stopIndex >= i) || (g.phase === 'stop' && /^scare/.test(stop?.intent || ''))); // the walk to the Wick-Mother, and scare stops: silence
+  const hush = !boss && (g.level?.stops?.some((s, i) => s.posts && g.rider.stopIndex >= i) || ((g.phase === 'stop' || g.passing) && /scare/.test(stop?.intent || ''))); // the walk to the Wick-Mother, and scare stops: silence
   return {
     screen: g.phase === 'dead' ? 'dead' : 'play', set: hush ? null : set, boss, enemies: live.length,
     wicks: g.streak?.wicks || 0,

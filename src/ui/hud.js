@@ -161,7 +161,7 @@ export function createHud(root) {
         break;
       case 'stopClear': {
         const t = Math.max(0, Math.round(ev.timeLeft || 0));
-        banner_('Cleared.', t + ' s to spare. Riding on.', 1800, 'lf-banner--clear');
+        banner_('CLEAR', t + ' s to spare.', 1200, 'lf-banner--clear');
         break;
       }
       case 'timeout':

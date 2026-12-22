@@ -1,6 +1,7 @@
 // Boot, fixed-step loop, chapter loading and event wiring. Input, picking and camera are in play/.
 import * as THREE from 'three';
 import * as G from './core/game.js';
+import { CHAPEL_HAZE } from './core/haze.js';
 import { mulberry32 } from './core/rng.js';
 import { threats } from './core/threats.js';
 import { grabCues } from './core/grabshow.js';
@@ -36,6 +37,8 @@ import { aimLabel, dropMarks, showDropWords, countDropShot } from './core/aimlab
 import { createDropMarks } from './ui/dropmarks.js';
 import { createBoards } from './gfx/boards.js';
 import { createBigLine } from './ui/bigline.js';
+import { createGoal } from './ui/goal.js';
+import { goalFor, goalMark } from './core/goals.js';
 import { showsBigLine } from './core/boards.js';
 import { POINTS } from './core/score.js';
 import { createStage } from './gfx/stage.js';
@@ -112,6 +115,10 @@ const hud = createHud(uiRoot);
 const hints = createHints(uiRoot);
 const fb = createFeedback(uiRoot);
 const drops = createDropMarks(uiRoot);
+const goal = createGoal(uiRoot); // B7
+const dark = document.createElement('div'); // B8: the cart goes into the mine and the picture with it
+dark.className = 'lf-dark';
+uiRoot.prepend(dark);
 const bigLine = createBigLine(uiRoot); // B10
 
 const SAVE_KEY = 'lanternfall.save';
@@ -243,7 +250,7 @@ function makeRing() {
 }
 
 function teardown() {
-  stopAttract(); audio.reset(); drops.update([], false);
+  stopAttract(); audio.reset(); drops.update([], false); goal.clear(); dark.style.opacity = 0;
   if (!run) return;
   if (run.flashFigs) run.flashFigs.acts.dispose();
   for (const m of run.posts || []) scene.remove(m);
@@ -277,11 +284,12 @@ function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.no
   runVariant = { i, v: variant };
   const level = compileChapter(def, { variant });
   let game = G.makeGame(level, seed, oil, { hard, easy: !!settings.easy, lamps: loadLamps(save), lesson: def.id === 'gate' && !save.dropLesson && !hints.seen('drop') });
-  if (atStop > 0) game = { ...game, rider: { u: Math.max(0, level.stops[atStop].u - 10 / game.rail.length), stopIndex: atStop, state: 'moving' } };
+  const [s0, s1] = level.fork?.side || [1, 0]; // A3: a start at a side stop is on the side way
+  if (atStop > 0) game = { ...game, route: atStop >= s0 && atStop <= s1 ? 'side' : 'main', rider: { u: Math.max(0, level.stops[atStop].u - 10 / game.rail.length), stopIndex: atStop, state: 'moving' } };
   const set = def.set;
   // F3: ambient colour, ambient, fog colour, fog density, the old near-black fog (a gutting lantern and a blackout pull back to it)
   const FLOODED = def.flooded ? [0x2a4a5a, 0.3, 0x16222a, 0.05, 0x05080a] : null;
-  const LOOK = FLOODED || { town: [0x4a6a9a, 0.6, 0x24364c, 0.028, 0x0b1420], mine: [0x6a4a28, 0.35, 0x2a1d0f, 0.04, 0x0b0805], chapel: [0x7a6238, 0.5, 0x2e2216, 0.035, 0x0a0907], cavern: [0x3a6068, 0.5, 0x22404a, 0.03, 0x05090a] }[set] || [0x3a4660, 0.06, 0x05070a, 0.045, 0x05070a];
+  const LOOK = FLOODED || { town: [0x4a6a9a, 0.6, 0x24364c, 0.028, 0x0b1420], mine: [0x6a4a28, 0.35, 0x2a1d0f, 0.04, 0x0b0805], chapel: [0x7a6238, 0.5, CHAPEL_HAZE.color, 0.035, CHAPEL_HAZE.dark], cavern: [0x3a6068, 0.5, 0x22404a, 0.03, 0x05090a] }[set] || [0x3a4660, 0.06, 0x05070a, 0.045, 0x05070a];
   fogLook = { d: LOOK[3], c: new THREE.Color(LOOK[2]), old: new THREE.Color(LOOK[4]), k: -1, tmp: new THREE.Color() };
   stage.setFog(LOOK[3], LOOK[2]);
   if (sky) { scene.remove(sky); sky.geometry.dispose(); sky = null; }
@@ -292,7 +300,7 @@ function startChapter(i, oil = 100, atStop = 0, override = null, seed = (Date.no
   const props = createProps(scene, level, set, world.occluders, houseSlots);
   scene.traverse((o) => { if (o.isMesh && !o.castShadow) o.receiveShadow = true; });
   moments = makeMoments(); slowLeft = 0;
-  run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), setPieces: createSetPieces(scene), ring: makeRing(), grabShow: createGrabShow(scene, camera), runawayShow: createRunawayShow(scene), cong: createCongregation(scene, props, def.set), boards: createBoards(scene, level.boards), pursuerView: createPursuerView(scene), grabIds: new Set(), tells: {}, smoulderT: 0, look: null };
+  run = { chapterIndex: i, def, level, game, world, props, actors: createActors(scene), fx: createFx(scene, camera), bossView: createBossView(scene), setPieces: createSetPieces(scene), ring: makeRing(), grabShow: createGrabShow(scene, camera), runawayShow: createRunawayShow(scene), cong: createCongregation(scene, props, def.set), boards: createBoards(scene, level.boards, level.litter), pursuerView: createPursuerView(scene), grabIds: new Set(), tells: {}, smoulderT: 0, look: null };
   if (!keepScreens) screens.hideAll?.();
   setPaused(false);
   if (atStop === 0 && !loading) showCard(def, i);
@@ -428,7 +436,7 @@ function dispatch(events, dt = 0) {
     if (ev.type === 'playerHit') { if (!bigLine.hit(!settings.hand)) bigLine.spill(!settings.hand); hud.bump?.(); } // B6: every blow is felt: oil off the lantern, the gauge jolts
     if (ev.type === 'oil' && showDropWords(save.oilShots)) { save.oilShots = countDropShot(save.oilShots); persist(); }
     audio.play(ev.type, ev);
-    if (ev.type === 'find') fb.lore(ev.text, String(ev.id).startsWith('pickup-') ? '' : String(ev.id).startsWith('secret-') ? `Secret ${(run.game.secretsDone || []).length} of ${(run.game.level.secrets || []).length}` : `Finds ${run.game.finds}/${run.game.findsTotal}`);
+    if (ev.type === 'find') fb.lore(ev.text, String(ev.id).startsWith('pickup-') ? '' : String(ev.id).startsWith('secret-') ? `Secret ${(run.game.secretsDone || []).length} of ${G.routeSecrets(run.game.level, run.game.routeSet ? run.game.route : null).length}` : `Finds ${run.game.finds}/${run.game.findsTotal}`);
     if (ev.type === 'stopGrade') fb.stamp(ev.grade);
     if (ev.type === 'untouched') { fb.moment('UNTOUCHED'); audio.play('untouched'); }
     if (ev.type === 'streakBroken') { audio.play('streakBroken'); fb.say(ev.lost > 1 ? ev.lost + ' wicks out' : 'The wick is out', '#ff9a7a', 1400); }
@@ -456,6 +464,9 @@ function dispatch(events, dt = 0) {
     if (ev.type === 'beamHit') { fb.blind('dark', 1000); fb.say('The beam took the lantern', '#ff9a7a', 1200); }
     if (ev.type === 'rubble') { fb.blind(ev.side, ev.secs * 1000); fb.say('Rubble in your eyes', '#ff9a7a', 1200); }
     if (ev.type === 'beamWarn') fb.say('Duck!', '#ffd08a', 1100);
+    if (ev.type === 'stopStart') { const words = goalFor(run.level.stops[ev.index]); if (words) { goal.say(words); audio.play('goalBell'); } }
+    if (ev.type === 'stopClear' || ev.type === 'timeout') goal.clear();
+    if (ev.type === 'behind') { goal.say('BEHIND YOU'); audio.play('pursuerStart'); }
     if (ev.type === 'brazierLit') run.world.setBrazierLit(ev.id);
     if (ev.type === 'ripple') run.world.ripple?.(ev.pos);
     if (ev.type === 'killed' && ev.pos) scorePop(ev, run.game);
@@ -470,6 +481,7 @@ function dispatch(events, dt = 0) {
     if (ev.type === 'cleanWork') { audio.play('cleanWork'); fb.say(`CLEAN WORK: +${ev.n} ${ev.gun === 'lever' ? 'ROUNDS' : 'SHELLS'}`, '#ffd08a', 2000, true); }
     if (ev.type === 'looseRounds') { audio.play('reload'); fb.say(`+${ev.n} ${ev.gun === 'lever' ? 'ROUNDS' : 'SHELLS'}`, '#ffd08a', 1500); }
     if (ev.type === 'brazierLit') fb.say('Brazier lit', '#ffd08a');
+    if (ev.type === 'switch') fb.say('Low street. The cart turns off.', '#ffd08a', 2600, true);
     if (ev.type === 'playerDead') {
       if (run.chapterIndex === -1) { save.best.endless = Math.max(save.best.endless || 0, run.game.score.score); persist(); }
       setTimeout(() => { setPaused(true); screens.showDeath?.(run.game); }, 600);
@@ -717,12 +729,17 @@ function actionFeedback() {
 // B4: the ring and words at each oil drop, where it is on screen
 const dropV = new THREE.Vector3();
 function markDrops() {
+  const L = run.level, len = run.game.rail.length;
+  dark.style.opacity = L.mouth ? Math.min(1, Math.max(0, (run.game.rider.u * len - (len - L.tail - 5)) / 4.5)) : 0;
   const marks = [];
   for (const m of flow.paused || run.game.phase === 'dead' ? [] : dropMarks(run.game.projectiles)) {
     dropV.fromArray(m.pos).project(camera);
     if (dropV.z < 1) marks.push({ ...m, x: (dropV.x + 1) / 2 * innerWidth, y: (1 - dropV.y) / 2 * innerHeight });
   }
   drops.update(marks, showDropWords(save.oilShots));
+  const thing = flow.paused ? null : goalMark(run.game);
+  if (thing) dropV.fromArray(thing).project(camera);
+  goal.mark(thing && dropV.z < 1 ? { x: (dropV.x + 1) / 2 * innerWidth, y: (1 - dropV.y) / 2 * innerHeight } : null);
 }
 
 // What the player can see: the camera's heading and half its horizontal field of view.
@@ -770,9 +787,10 @@ function tick(now) {
       dispatch(r.events, STEP);
       blockedFeedback(r.events);
       const rd = run.game.rider;
-      if (rd.state === 'stopped' && run.cpIndex !== rd.stopIndex && checkpointAt(run.level, rd.stopIndex) && run.game.phase !== 'dead') { // P2: the cart arrives at a lit lamp
+      const passed = r.events.some((e) => e.type === 'passLamp');
+      if ((rd.state === 'stopped' || passed) && run.cpIndex !== rd.stopIndex && checkpointAt(run.level, rd.stopIndex) && run.game.phase !== 'dead') { // P2: the cart arrives at a lit lamp
         run.cpIndex = rd.stopIndex; run.checkpoint = snapshot(run.game); lightLampPost(rd);
-        if (rd.stopIndex > 0) { fb.say('Lamp lit. You will wake here.', '#ffd08a', 2200); audio.play('duelBell'); }
+        if (rd.stopIndex > 0) { fb.say('Lamp lit. You will wake here.', '#ffd08a', 2200); if (passed) audio.play('goalBell'); }
       }
       if (run.game.lesson && run.game.dropped && !save.dropLesson) { save.dropLesson = true; persist(); } // the first drop holds the game still once per save
       acc -= STEP; steps++;
@@ -788,7 +806,7 @@ function tick(now) {
   if (run) {
     const g = run.game;
     placeCamera(dt);
-    safe('world', () => run.world.update(dt, g, settings.calmFlash));
+    safe('world', () => { if (run.world.update(dt, g, settings.calmFlash)) audio.play('doorBang'); });
     safe('props', () => run.props.update?.(dt, g));
     safe('actors', () => run.actors.sync(g, dt));
     safe('fx', () => run.fx.sync(g, dt));

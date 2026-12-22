@@ -77,7 +77,7 @@ function addDress(ch, stop, ...items) {
 }
 const ON_HOUSE = new Set(['door_barred', 'balcony', 'table_laid']); // F6 (1): snapped to a house front by gfx/props.js
 const dress = (model, at, yaw = 0) => ({ model, at, yaw, ...(ON_HOUSE.has(model) ? { onHouse: true } : {}) });
-ch1.track.filter((t) => t.stop)[5].stop.scare = { at: [0, 2.6, 16] }; // the lit window with a figure, seen on the ride in
+ch1.track.filter((t) => t.stop)[5].stop.scare = { at: [-4.6, 2.0, 16] }; // the lit window with a figure, seen on the ride in
 addDress(ch1, 0, dress('door_barred', [-2, 0, 6], 20));
 addDress(ch1, 2, dress('lamp_post_dead', [2, 0, 6], 0));
 addDress(ch1, 3, dress('door_barred', [2, 0, 6], -20));
@@ -85,11 +85,11 @@ addDress(ch1, 5, dress('balcony', [-3, 0, 8], 0));
 addDress(ch1, 9, dress('table_laid', [-2.2, 0, 5], 10));
 addDress(ch1, 11, dress('washing_line', [0, 0, 7], 0));
 addDress(ch1, 12, dress('lamp_post_dead', [-2, 0, 6], 0));
-addDress(ch2, 0, dress('lamp_board', [-2.5, 0, 6], 90), dress('cage_empty', [2.5, 0, 7], -90));
-addDress(ch2, 3, dress('brick_burst', [-4.2, 0, 11], 0));
+addDress(ch2, 0, dress('lamp_board', [-2.5, 0, 6], 90), dress('cage_empty', [2.9, 0, 9.5], -90));
+addDress(ch2, 3, dress('brick_burst', [3, 0, 8], 0));
 addDress(ch2, 12, dress('lamp_lattice', [-2.5, 0, 9], 90));
 addDress(ch4, 7, dress('oil_cans', [-2.2, 0, 6], 90), dress('keeper_coat', [-2.2, 0, 8.2], 20), dress('cut_wick', [-2.1, 0, 9.8], 0)); // the Keeper's things (the walk's end)
-addDress(ch3, 9, dress('chandelier', [0, 2.2, 7], 0)); // F7: hangs over the blackout stop
+addDress(ch3, 9, dress('chandelier', [0, 3.6, 7], 0)); // F7: hangs over the blackout stop
 addGrab(pithead, 5, -1, 6);
 addGrab(pithead, 11, 1, 8);
 addEvents(ch1, 8, barrel([1.6, 0.52, 9]), { kind: 'barricade', at: [0, 0.8, 6.5], delay: 0, tell: 0, fuel: 0 }); // P4b: the cart cannot leave until it is shot apart or burnt
@@ -196,13 +196,16 @@ const BOARDS = {
     board(10, 'WE WERE NINE. NOW I PAINT ALONE'), board(13, 'THREE SHOTS OPEN THE GATE'),
   ],
   mouth: [board(2, 'WHEN IT SHRIEKS, FIND IT FAST')],
+  // from chapter 3 on only where a new foe needs its one hint (user, 12-22: limited)
   chapel: [board(1, 'LIGHT HOLDS IT. THEN SHOOT'), board(3, 'IT WANTS YOUR FLAME. KILL IT')],
   galleries: [board(4, 'WAIT FOR THE BELL, THEN SHOOT')],
 };
 for (const ch of CHAPTERS) if (BOARDS[ch.id]) ch.boards = BOARDS[ch.id];
+// small broken shop and pit signs lying about (user, 12-22): many in chapter 1, a few in chapter 2, none after
+ch1.litter = 28; pithead.litter = 0; ch2.litter = 6;
 
-// A2: replay set-ups for chapters 2 to 5. The alt of a stop is its finished spawn list mirrored left to right with every
-// delay 1.5 s later: same types and counts, other side, other timing. Chapter 1 carries its alts in ch1.js.
+// A2: replay set-ups for chapters 2 to 5. The alt of a stop is its finished spawn list mirrored left to right:
+// never a later start (an alt never waits longer than its stop). Chapter 1 carries its alts in ch1.js.
 function mirrorAlt(ch, picks) {
   const stops = ch.track.filter((t) => t.stop).map((t) => t.stop);
   for (const n of picks) {
@@ -213,7 +216,6 @@ function mirrorAlt(ch, picks) {
         at: [-s.at[0], s.at[1], s.at[2]],
         ...(s.spread ? { spread: [-s.spread[0], s.spread[1], s.spread[2]] } : {}),
         ...(s.path ? { path: s.path.map((p) => [-p[0], p[1], p[2]]) } : {}),
-        delay: (s.delay || 0) + 1.5,
       })),
     };
   }
@@ -222,6 +224,37 @@ mirrorAlt(ch2, [1, 5, 9, 10]);
 mirrorAlt(ch3, [0, 4, 7, 9]);
 mirrorAlt(galleries, [0, 2, 6, 9]);
 mirrorAlt(ch4, [1, 2, 3, 4]);
+
+// A2: where a mirrored set is the same stop again (spawns on the middle line or out of one door), the alt is written by hand:
+// same types and counts, other angles, or the two groups in the other order. `fn` gets the plain list.
+function handAlt(ch, n, fn) {
+  const st = ch.track.filter((t) => t.stop).map((t) => t.stop)[n];
+  st.alt = { spawns: fn(st.spawns) };
+}
+const groups = (list, type) => list.filter((s) => s.type === type);
+const rest = (list, ...types) => list.filter((s) => !types.includes(s.type));
+/** One group split in two, from the left and from the right. */
+const split = (s, x, delay = s.delay) => [-1, 1].map((side) => ({ ...s, at: [side * x, s.at[1], s.at[2]], count: side < 0 ? Math.ceil(s.count / 2) : Math.floor(s.count / 2), spread: [-side, s.spread[1], 0], delay }));
+/** Each group of `list` moved to its own place, in turn. */
+const placed = (list, ...at) => list.map((s, i) => ({ ...s, at: at[i] || s.at, ...(s.spread ? { spread: [1, 0, 1] } : {}) }));
+// mouth: the wailer first and the moths late, from both sides; the two shifts climb out left and right
+handAlt(ch2, 9, (l) => {
+  const [moth] = groups(l, 'moth'), [wail] = groups(l, 'wailer');
+  return [...rest(l, 'moth', 'wailer'), { ...wail, at: [5, 1.5, 18], delay: moth.delay }, ...split(moth, 5, wail.delay)];
+});
+handAlt(ch2, 10, (l) => l.map((s, i) => (i ? { ...s, door: -1, at: [0, 0, 8] } : s)));
+// chapel: the file splits between the aisles, the right one first (the lantern would hide the left); in the dark the waves change aisles
+handAlt(ch3, 0, ([s]) => [{ ...s, at: [5, 0, 12], count: 2, spread: [0, 0, 1.5] }, { ...s, at: [-8, 0, 11], count: 2, spread: [0, 0, 1.5], delay: s.delay + 2 }]);
+handAlt(ch3, 9, (l) => { let n = 0; return l.map((s) => (s.type === 'shade' ? { ...s, at: [[-6, 6, 0][n++ % 3], 0, 18], spread: [1.5, 0, 1] } : s)); });
+// galleries: stop 0 looks left; stop 6 has the Hollows before the wailer
+handAlt(galleries, 0, (l) => [{ ...l[0], count: 1 }, { ...l[0], count: 1, door: -1, at: [0, 0, 10], delay: l[0].delay + 4 }]);
+handAlt(galleries, 6, (l) => l.map((s) => (s.type === 'wailer' ? { ...s, delay: 14 } : s)));
+// the Lurkers and Shades that sat by the middle line come from the sides
+handAlt(ch2, 1, (l) => { const [lurk] = groups(l, 'lurker'); return [...rest(l, 'lurker'), ...split(lurk, 5)]; });
+handAlt(galleries, 2, (l) => l.map((s) => (s.type === 'lurker' ? { ...s, at: [-6, 3.8, 6], spread: [0.5, 0, 0.8] } : s)));
+handAlt(galleries, 9, (l) => l.map((s) => (s.type === 'snuffer' ? { ...s, delay: 17 } : s)));
+// lamp: the moths come from both sides
+handAlt(ch4, 3, (l) => { const [moth] = groups(l, 'moth'); return [...rest(l, 'moth'), ...split(moth, 6)]; });
 
 // B6: the threat starts at once. At every fighting stop the wait before the first hostile is cut, one Hollow runs in
 // first from close enough to strike in 3 to 6 s (4 to 7 in chapter 1), and nothing that hits from afar beats it to you.
@@ -268,3 +301,54 @@ for (const ch of CHAPTERS) {
     if (stop.alt) stop.alt = { ...stop.alt, spawns: lead(stop.alt.spawns, first, hold) };
   }
 }
+
+// A3: chapter 1 forks at the laid table. One level and one rail: both ways lie one after the other, joined by three
+// identical covered passages, and the cart jumps from the middle of one to the middle of another (core/game.js).
+// Main way: passage 1 → passage 2 (skips the side stops). Side way: passage 2 → passage 3 (skips stops 10 and 11).
+// It runs last: everything above counts stops by index.
+const PASSAGE = 14;
+const LEAD = 4; // A4: open ground between the table and passage 1, so the lever stands clear of it
+const passage = (n) => ({ len: PASSAGE, turn: 0, climb: 0, passage: n });
+function insertFork(ch, { after, rejoin, side }) {
+  const at = (n) => ch.track.indexOf(ch.track.filter((t) => t.stop)[n]);
+  const n = side.filter((t) => t.stop).length;
+  const moved = (i) => (i > after ? i + n : i);
+  // the old stops keep their old numbers for the flankers and the replay bits (core/levelgen.js)
+  ch.track.filter((t) => t.stop).forEach(({ stop }, i) => { if (i > after) stop.flankIndex = i; });
+  // passage 3 and the turn that makes its heading match the other two come out of the stop before the gate
+  const last = at(rejoin), turn = ch.track.slice(at(after) + 1, last).reduce((h, t) => h + t.turn, 0);
+  const straight = 10, bend = 4, lead3 = straight + bend, far = ch.track[last];
+  const curve = far.turn * straight / far.len; // the first metres run as they did, so the doors up the street stay put
+  ch.track.splice(last, 1,
+    { len: straight, turn: curve, climb: 0 }, { len: bend, turn: -turn - curve, climb: 0 }, passage(3),
+    { ...far, len: far.len - PASSAGE - lead3, turn: far.turn + turn });
+  // half of passage 1 and half of passage 2 come out of the ride to the stop after the table
+  const next = at(after + 1);
+  ch.track[next] = { ...ch.track[next], len: ch.track[next].len - PASSAGE - LEAD };
+  ch.track.splice(next, 0, { len: LEAD, turn: 0, climb: 0 }, passage(1), ...side, passage(2));
+  ch.checkpoints = ch.checkpoints.map(moved);
+  ch.finds = ch.finds?.map((x) => ({ ...x, stop: moved(x.stop) }));
+  ch.pickups = ch.pickups?.map((x) => ({ ...x, stop: moved(x.stop) }));
+  // rides that now begin with skipped track or a passage: the thing hangs further along them
+  // (the one on the ride through passage 3 goes to the last ride, which both ways see in full)
+  const AT = { [after + 1]: { secret: 0.8, board: 34 } };
+  ch.secrets = ch.secrets?.map((x) => ({ ...x, ride: moved(x.ride === rejoin ? rejoin + 1 : x.ride), ...(AT[x.ride]?.secret && { at: AT[x.ride].secret }) }));
+  ch.boards = ch.boards?.map((x) => ({ ...x, ride: moved(x.ride), ...(AT[x.ride]?.board && { at: AT[x.ride].board }) }));
+  ch.fork = { at: after, side: [after + 1, after + n], rejoin: rejoin + n };
+}
+// The side way's stops come from the pithead (not in the play order): a load on a rope, then a barrel.
+// No braziers there (light slots), and the threat starts at once as everywhere (B6). Its waves were written for a
+// later chapter, so they are thinned to keep the way within chapter 1's difficulty.
+const SIDE_SHARE = 0.6;
+function sideStop(n, len, turn, share = SIDE_SHARE) {
+  const { braziers, ...stop } = structuredClone(pithead.track.filter((t) => t.stop)[n].stop);
+  for (const [i, e] of (stop.events || []).filter((e) => e.kind === 'falling').entries()) e.delay = 4 + i * 6; // A5: 6 s apart
+  return { len, turn, climb: 0, stop: { ...stop, flankIndex: n, spawns: lead(stop.spawns.map((s) => (s.count > 1 ? { ...s, count: Math.round(s.count * share) } : s)), 1.4, 0) } };
+}
+/** Chapter 1 without its fork, for test/fork.test.js. */
+export const PLAIN_GATE = structuredClone(ch1);
+insertFork(ch1, { after: 9, rejoin: 12, side: [sideStop(2, 22, 16), sideStop(4, 26, -16, 0.3), sideStop(6, 22, 0, 0.25), { len: 14, turn: 0, climb: 0 }] });
+// A5: what only the low street has: a secret on the ride to its second stop, plain oil at that stop
+const low = ch1.fork.side[0] + 1;
+ch1.secrets = [...ch1.secrets, { ride: low, at: 0.5, side: -1, kind: 'oil', hide: 'window', text: 'The low street was shut the week before the Lamp went out.' }];
+ch1.pickups = [...(ch1.pickups || []), { stop: low, pos: [1.4, 0.35, 6], kind: 'oil', text: 'A full can, left where the street was shut.' }];

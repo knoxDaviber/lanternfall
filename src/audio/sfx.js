@@ -654,6 +654,18 @@ export function createAudio() {
     }
   }
 
+  // B7: one bell as the goal of a stop goes up (higher and shorter than the standoff bell)
+  function goalBell() {
+    const t = ctx.currentTime;
+    for (const [hz, peak, len] of [[587, 0.24, 1.2], [1408, 0.1, 0.7]]) {
+      const osc = ctx.createOscillator(), g = gainNode(0.0001);
+      osc.frequency.value = hz;
+      perc(g.gain, t, peak, 0.004, len);
+      osc.connect(g); route(g, 0.35);
+      osc.start(t); osc.stop(t + len + 0.05);
+    }
+  }
+
   // countdown ring (core/countdown.js): a clock tick that quickens, a bright chime on save, a low drop on fail
   function countTick(ev) {
     const hi = 1 - Math.min(1, ev && ev.frac != null ? ev.frac : 1);
@@ -754,7 +766,7 @@ export function createAudio() {
   };
 
   const silent = () => {}; // sample-only sounds
-  const ONE_SHOTS = { countTick, countSave, countFail, countStart: silent, countHit: silent, sear, unsear, rush, threat, duelBell, duelStill: silent, duelFoul: silent, duelWon: silent, escortStart: silent, escortLost: silent, escortSaved: silent, grab: silent, cue: silent, ropeCut: silent, crush: silent, setFail: silent, setSuccess: silent, find: silent, stopGrade: silent, comboStep: silent, comboBroken: silent,
+  const ONE_SHOTS = { countTick, countSave, countFail, countStart: silent, countHit: silent, goalBell, sear, unsear, rush, threat, duelBell, duelStill: silent, duelFoul: silent, duelWon: silent, passStart: silent, passLamp: silent, behind: silent, escortStart: silent, escortLost: silent, escortSaved: silent, grab: silent, cue: silent, ropeCut: silent, crush: silent, setFail: silent, setSuccess: silent, find: silent, stopGrade: silent, comboStep: silent, comboBroken: silent,
     ...feedback,
     shot,
     dryFire,
@@ -771,6 +783,8 @@ export function createAudio() {
     brazierLit,
     flare,
     lightning,
+    switch: () => { click(1400, 0.5); blip(300, 180, 0.12, 0.3); setTimeout(() => click(2000, 0.45), 110); }, // A3: the points lever
+    doorBang: () => { click(300, 0.8); blip(150, 60, 0.3, 0.5); }, // A4: the cart bumps the passage doors
     stopStart,
     stopClear,
     timeout,
@@ -784,7 +798,7 @@ export function createAudio() {
   };
 
   // one-shots with a recorded version: event name -> [file, gain]
-  const SAMPLED = { grab: ['lurch_breath', 0.9], escortLost: ['lurch_breath', 0.9], cue: ['drag_wood', 0.9], ropeCut: ['rope_snap', 0.8], crush: ['beam_fall', 1], setFail: ['beam_fall', 0.9], setSuccess: ['crumble', 0.5], shot: ['shot', 0.8], reload: ['reload', 1.2], killed: ['crumble', 0.4], spit: ['spit', 0.5], noEffect: ['noeffect', 0.7], freezeHiss: ['freeze_hiss', 0.5], beamWarn: ['drag_wood', 0.8], beamHit: ['beam_fall', 0.9], shutter: ['lurch_breath', 0.6],
+  const SAMPLED = { grab: ['lurch_breath', 0.9], escortLost: ['lurch_breath', 0.9], cue: ['drag_wood', 0.9], ropeCut: ['rope_snap', 0.8], crush: ['beam_fall', 1], setFail: ['beam_fall', 0.9], setSuccess: ['crumble', 0.5], shot: ['shot', 0.8], reload: ['reload', 1.2], killed: ['crumble', 0.4], spit: ['spit', 0.5], noEffect: ['noeffect', 0.7], freezeHiss: ['freeze_hiss', 0.5], beamWarn: ['drag_wood', 0.8], beamHit: ['beam_fall', 0.9], doorBang: ['beam_fall', 0.7], shutter: ['lurch_breath', 0.6],
     hitFlesh: ['hit_flesh', 0.6], hitCloth: ['hit_cloth', 0.7], wallHit: ['ricochet', 0.45], whizz: ['whizz', 0.45], headshotDing: ['headshot', 0.7],
     stopGrade: ['stamp', 0.8], find: ['find', 0.7], comboStep: ['combo_step', 0.5], comboBroken: ['combo_break', 0.6],
     shriek: ['shriek', 0.8], runawayStart: ['brakeSnap', 0.8], leap: ['leap', 0.7], snuff: ['snuff', 0.8], brakeSnap: ['brakeSnap', 0.8], brakeHeld: ['brakeHeld', 0.7], crash: ['crash', 0.9], blackout: ['blackout', 0.9], pewTurn: ['pewTurn', 0.8],

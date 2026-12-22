@@ -29,6 +29,7 @@ export default {
   subtitle: 'Hollowmere, three nights after the Lamp went out',
   set: 'town',
   outdoor: true,
+  mouth: true, // B8: the chapter ends inside the mine's mouth
   flank: 1,
   drops: [1.3, 1.8, 1.8], // B6
   dmgScale: 0.6, // B6: blows come sooner and oftener, so each costs less
@@ -180,11 +181,9 @@ export default {
       len: 20, turn: 0, climb: 0,
       stop: {
         clock: 20,
-        frame: 'side', intent: 'one comes up the lane at once',
+        frame: 'side', intent: 'calm: the laid table, rolled past',
         look: [-5, 1.5, 9],
-        spawns: [
-          { type: 'hollow', at: [0, 0, 32], delay: 0, count: 1 },
-        ],
+        spawns: [],
       },
     },
 
@@ -235,7 +234,7 @@ export default {
           { type: 'hollow', at: [0, 0, 34], delay: 0, count: 3, stagger: 1.6, spread: [1.5, 0, 0] },
         ],
         alt: { spawns: [
-          { type: 'hollow', at: [-3, 0, 30], delay: 2, count: 3, stagger: 1.6, spread: [3, 0, 0] },
+          { type: 'hollow', at: [-18, 0, 24], delay: 2, count: 3, stagger: 1.6, spread: [3, 0, 0] },
         ] },
       },
     },
@@ -257,6 +256,6 @@ export default {
         ],
       },
     },
-    { len: 36, turn: 8, climb: 0 }, // tail: scenery behind the last stop, no void
+    { len: 36, turn: 8, climb: 0 }, // tail: the inner gate, then the mine's mouth
   ],
 };

@@ -122,6 +122,7 @@ export function rankFor(score, continues = 0) {
   return LETTERS[Math.min(LETTERS.length - 1, i + continues)]; // each continue costs one letter
 }
 
+import { routeSecrets } from '../core/game.js';
 import { rankWithHits, skillRows, sealed as sealedRun, deathLine } from '../core/results.js';
 
 /* --- factory ------------------------------------------------------------- */
@@ -565,7 +566,9 @@ export function createScreens(root, handlers) {
       ledger.appendChild(ledgerRow('Best run without a miss', String(score.bestStreak || 0)));
       if (game && game.lampKept !== undefined && chapterDef?.id !== 'lamp') ledger.appendChild(ledgerRow('Lamps kept', game.lampKept ? 'Lit' : 'Out')); // E4: no text says what it is for
       if (game?.continues) ledger.appendChild(ledgerRow('Continues', String(game.continues)));
-      const secs = game?.level?.secrets || [];
+      const way = game?.routeSet ? game.route : null;
+      if (way === 'side') ledger.appendChild(ledgerRow('Way', 'By the low street'));
+      const secs = game?.level ? routeSecrets(game.level, way) : [];
       if (secs.length) { // P9: small lamps, lit = found; a missed one says only which ride
         const done = game.secretsDone || [];
         ledger.appendChild(ledgerRow('Secrets', secs.map((x) => (done.includes(x.id) ? '\u25cf' : '\u25cb')).join(' ')));

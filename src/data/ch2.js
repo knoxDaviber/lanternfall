@@ -24,7 +24,7 @@ export default {
     {len:22, turn:-14, climb:-2},
     {len:35, turn:10, climb:0, stop:{clock:14, frame:'far', intent:'scare: six lamps go out far to near, nothing attacks', look:[0, 2.2, 18], spawns:[]}},
     {len:18, turn:18, climb:-1},
-    {len:26, turn:-20, climb:-1.5, stop:{clock:28, runaway:{time:8, hits:3, dmg:20, speed:2.2}, chase:{count:2}, frame:'front', intent:'get your breath: one Hollow digs itself out', look:[0, 1.6, 10], spawns:[{type:'hollow', at:[0, 0, 8], delay:3}]}},
+    {len:26, turn:-20, climb:-1.5, stop:{clock:28, runaway:{time:8, hits:3, dmg:20, speed:2.2}, chase:{count:2}, frame:'front', intent:'get your breath: one Hollow digs itself out', look:[0, 1.6, 10], spawns:[{type:'hollow', at:[0, 0, 8], delay:0.5}]}},
     {len:20, turn:16, climb:0.5},
     {len:28, turn:-24, climb:-1, stop:{clock:42, frame:'mob', intent:'keep the Lamplighter alive: two want him, two want you', look:[0, 1.6, 12], spawns:[{type:'lamplighter', at:[-3, 0, 8], path:[[-3, 0, 8], [3, 0, 11], [-3, 0, 14], [3, 0, 17]], delay:0, escort:true, safe:true}, {type:'hollow', at:[-1.5, 0, 20], delay:1.5, prey:true, count:2, stagger:1.5, spread:[3, 0, 1]}, {type:'hollow', at:[0, 0, 12], delay:6, count:2, stagger:1.2, spread:[2, 0, 0]}]}},
     {len:19, turn:26, climb:-0.5},

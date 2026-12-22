@@ -1,3 +1,4 @@
+import { PASS, LOOK_MIN_PITCH, EYE } from './goals.js';
 // FILE: src/core/rail.js
 // Rail geometry + tram rider state machine.
 // Centripetal Catmull-Rom (alpha = 0.5) through every point, with end tangents
@@ -67,7 +68,7 @@ function catmullRom(p0, p1, p2, p3, t) {
  *  speed  : tram speed in m/s
  * → { points, stops, speed, length, samples, cum, perSeg, segments }
  */
-export function makeRail(points, stops, speed) {
+export function makeRail(points, stops, speed, tail = 0) {
   if (!Array.isArray(points) || points.length < 2) {
     throw new Error('makeRail: points must be an array of at least 2 [x,y,z]');
   }
@@ -95,6 +96,7 @@ export function makeRail(points, stops, speed) {
 
   const stopList = Array.isArray(stops)
     ? stops.map((s) => ({
+        pass: !!s.pass,
         u: clamp01(Number(s.u) || 0),
         lookAt: s && s.lookAt ? v3(s.lookAt) : [0, 0, 0],
         ...(s && s.fov ? { fov: s.fov } : {}),
@@ -106,6 +108,7 @@ export function makeRail(points, stops, speed) {
     stops: stopList,
     speed: Number(speed) || 0,
     length: cum[cum.length - 1],
+    tail: Number(tail) || 0,
     samples,
     cum,
     perSeg: PER_SEG,
@@ -181,16 +184,18 @@ export function updateRider(rider, rail, dt) {
 
   // Skip any stops already behind us (defensive; input is expected ascending).
   let stopIndex = rider.stopIndex;
-  while (stopIndex < stops.length && stops[stopIndex].u < rider.u - EPS) stopIndex++;
+  // B7: a pass stays the current stop until the cart is well past it
+  while (stopIndex < stops.length && stops[stopIndex].u + (stops[stopIndex].pass ? PASS.after / length : 0) < rider.u - EPS) stopIndex++;
   const stop = stopIndex < stops.length ? stops[stopIndex] : null;
 
   const u = rider.u + (rail.speed * dt) / length;
 
-  if (stop) {
+  if (stop && !stop.pass) {
     if (u >= stop.u) return { u: stop.u, stopIndex, state: 'stopped' };
     return { u, stopIndex, state: 'moving' };
   }
-  if (u >= 1) return { u: 1, stopIndex, state: 'done' };
+  const end = 1 - (rail.tail || 0) / length; // B8: done with ground still ahead
+  if (u >= end) return { u: end, stopIndex, state: 'done' };
   return { u, stopIndex, state: 'moving' };
 }
 
@@ -200,6 +205,21 @@ export function releaseRider(rider) {
     return { u: rider.u, stopIndex: rider.stopIndex + 1, state: 'moving' };
   }
   return { ...rider };
+}
+
+/** B7: rolling through, the view turns at most 35 degrees toward the sight and comes back. */
+function passLook(rider, rail, stop, pos, tangent, ahead) {
+  if (!stop.lookAt) return ahead;
+  const m = (rider.u - stop.u) * rail.length;
+  const w = smoothstep(clamp(Math.min((m + PASS.before) / 4, (PASS.after - m) / 3), 0, 1));
+  const rest = sampleRail(rail, stop.u).pos; // aimed from the stop's point: passing the sight must not swing the view round
+  const to = Math.atan2(stop.lookAt[0] - rest[0], stop.lookAt[2] - rest[2]), along = Math.atan2(tangent[0], tangent[2]);
+  const off = Math.atan2(Math.sin(to - along), Math.cos(to - along));
+  const a = along + w * clamp(off, -PASS.turn, PASS.turn);
+  const flat = Math.hypot(stop.lookAt[0] - rest[0], stop.lookAt[2] - rest[2]);
+  const rise = Math.max(Math.tan(LOOK_MIN_PITCH), (stop.lookAt[1] - rest[1] - EYE) / (flat || 1));
+  const dy = w * rise * AHEAD + (1 - w) * (ahead[1] - pos[1] - EYE);
+  return [pos[0] + Math.sin(a) * AHEAD, pos[1] + EYE + dy, pos[2] + Math.cos(a) * AHEAD];
 }
 
 /**
@@ -223,6 +243,7 @@ export function cameraLook(rider, rail, back = false) {
   if (!stop) return ahead;
 
   const d = Math.abs(rider.u - stop.u) * rail.length;
+  if (stop.pass) return passLook(rider, rail, stop, pos, tangent, ahead);
   const w = smoothstep(clamp(1 - d / LOOK_RANGE, 0, 1));
   return lerp(ahead, stop.lookAt || pos, w);
 }

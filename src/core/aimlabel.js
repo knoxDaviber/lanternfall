@@ -19,6 +19,7 @@ const WORDS = {
   piece: (h, g) => PIECE[byId(g.pieces, h.id)?.kind],
   countdown: (h, g) => COUNT[byId(g.counts, h.id)?.kind],
   brake: () => 'BRAKE',
+  switch: (h, g) => (g.route === 'side' ? '' : 'LOW STREET'),
 };
 const FOES = new Set(['enemy', 'heart', 'pursuer']);
 

@@ -11,7 +11,7 @@ export const checkpointAt = (level, i) => i === 0 || !!level.checkpoints?.includ
 /** What a retry keeps: weapons and ammo, score, finds, grades; transient state (hurt, duck, dark) is dropped. */
 export function snapshot(g) {
   const { hurt, flare, darkT, dead, duck, wantDuck, duckHeld, cooldown, ...keep } = g.player;
-  return { stopIndex: g.rider.stopIndex, player: { ...keep }, score: { ...g.score }, finds: g.finds, grades: g.grades.slice(), seed: g.seed, lampKept: !!g.lampKept };
+  return { stopIndex: g.rider.stopIndex, route: g.route, routeSet: !!g.routeSet, findsTotal: g.findsTotal, player: { ...keep }, score: { ...g.score }, finds: g.finds, grades: g.grades.slice(), seed: g.seed, lampKept: !!g.lampKept };
 }
 
 /** A fresh game standing just short of the snapshot's stop; oil is at least MIN_OIL (100 at a boss). */
@@ -23,6 +23,8 @@ export function restore(level, snap, seed, opts = {}) {
   g = {
     ...g,
     player: { ...g.player, ...snap.player, oil },
+    route: snap.route || 'main',
+    routeSet: !!snap.routeSet, findsTotal: snap.findsTotal ?? g.findsTotal,
     score: { ...snap.score }, finds: snap.finds, grades: snap.grades.slice(), lampKept: !!snap.lampKept,
     rider: { u: Math.max(0, stop.u - 0.3 / g.rail.length), stopIndex: snap.stopIndex, state: 'moving' },
   };
