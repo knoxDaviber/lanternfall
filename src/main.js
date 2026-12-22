@@ -9,7 +9,7 @@ import { createGrabShow } from './gfx/grabshow.js';
 import { createRunawayShow } from './gfx/runawayshow.js';
 import { createCongregation } from './gfx/congregation.js';
 import { createPursuerView } from './gfx/pursuerview.js';
-import { makeMoments, feedMoments, PRAISE, BEAT_SOUND } from './core/moments.js';
+import { makeMoments, feedMoments, finisher, FINISH, PRAISE, BEAT_SOUND } from './core/moments.js';
 import { compileChapter } from './core/levelgen.js';
 import { snapshot, restore, checkpointAt } from './core/checkpoint.js';
 import { BASE_FOV } from './core/framing.js';
@@ -24,6 +24,7 @@ import { sampleRail } from './core/rail.js';
 import { createCart } from './gfx/cart.js';
 import { PLAYER, isGuttering } from './core/player.js';
 import { createFeedback } from './ui/feedback.js';
+import { tallyLines } from './core/tally.js';
 import { preloadModels } from './gfx/props.js';
 import { preloadBossMesh } from './gfx/bossmesh.js';
 import { preloadTextures } from './gfx/grimetex.js';
@@ -111,7 +112,7 @@ if (stage.composer) {
   vmPass.clear = false; vmPass.clearDepth = true;
   stage.composer.insertPass(vmPass, 1);
 }
-const hud = createHud(uiRoot);
+const hud = createHud(uiRoot, () => audio.play('flamesOut'));
 const hints = createHints(uiRoot);
 const fb = createFeedback(uiRoot);
 const drops = createDropMarks(uiRoot);
@@ -423,9 +424,10 @@ function creatureVoices(events, dt) {
   run.voices = r.mem;
   for (const c of r.cues) audio.voice?.(c);
 }
-let moments = makeMoments(), slowLeft = 0; // moments.js beats: a stamp each, rare slow motion of the sim step only
+let moments = makeMoments(), slowLeft = 0, slowRate = 0.35; // moments.js beats: a stamp each, rare slow motion of the sim step only
 function dispatch(events, dt = 0) {
-  { const m = feedMoments(moments, events, run.game.t); moments = m.state; for (const b of m.moments) { fb.moment(b.stamp, PRAISE.has(b.kind) ? '#ffd08a' : undefined); audio.play(BEAT_SOUND[b.kind] || 'm_' + b.kind); slowLeft = Math.max(slowLeft, b.slow); } }
+  { const m = feedMoments(moments, events, run.game.t); moments = m.state; for (const b of m.moments) { fb.moment(b.stamp, PRAISE.has(b.kind) ? '#ffd08a' : undefined); audio.play(BEAT_SOUND[b.kind] || 'm_' + b.kind); if (b.slow) { slowLeft = Math.max(slowLeft, b.slow); slowRate = 0.35; } } }
+  const last = finisher(events, run.game, settings.calmMotion); // J4
   safe('voices', () => creatureVoices(events, dt));
   for (const ev of events) {
     run.actors.onEvent(ev, run.game);
@@ -438,7 +440,11 @@ function dispatch(events, dt = 0) {
     if (ev.type === 'oil' && showDropWords(save.oilShots)) { save.oilShots = countDropShot(save.oilShots); persist(); }
     audio.play(ev.type, ev);
     if (ev.type === 'find') fb.lore(ev.text, String(ev.id).startsWith('pickup-') ? '' : String(ev.id).startsWith('secret-') ? `Secret ${(run.game.secretsDone || []).length} of ${G.routeSecrets(run.game.level, run.game.routeSet ? run.game.route : null).length}` : `Finds ${run.game.finds}/${run.game.findsTotal}`);
-    if (ev.type === 'stopGrade') fb.stamp(ev.grade);
+    if (ev.type === 'bellRung') { // J3: the number, at the bell
+      popV.set(ev.pos[0], ev.pos[1], ev.pos[2]).project(camera);
+      if (popV.z < 1) fb.pop((popV.x + 1) / 2 * innerWidth, (1 - popV.y) / 2 * innerHeight, `+${ev.pts}`, '#ffd08a');
+    }
+    if (ev.type === 'stopGrade') { fb.stamp(ev.grade); fb.tally(tallyLines(ev)); }
     if (ev.type === 'untouched') { fb.moment('UNTOUCHED'); audio.play('untouched'); }
     if (ev.type === 'streakBroken') { audio.play('streakBroken'); fb.say(ev.lost > 1 ? ev.lost + ' wicks out' : 'The wick is out', '#ff9a7a', 1400); }
     if (ev.type === 'comboStep') uiRoot.querySelector('.lf-combo')?.animate([{ transform: 'scale(1.9) rotate(-6deg)' }, { transform: 'scale(1)' }], { duration: 380, easing: 'ease-out' });
@@ -489,6 +495,7 @@ function dispatch(events, dt = 0) {
     }
     if (ev.type === 'levelComplete') onChapterComplete();
   }
+  if (last) { slowLeft = Math.max(slowLeft, last); slowRate = FINISH.rate; audio.play('finisher'); }
 }
 
 // Where the blow came from, in the camera's frame.
@@ -535,7 +542,7 @@ function onChapterComplete() {
   const last = i + 1 >= CHAPTERS.length;
   setTimeout(() => {
     setPaused(true);
-    const results = () => screens.showResults?.({ ...run.game, continues: contCount, savedSkill: save.skill?.[key] }, run.def, !last);
+    const results = () => screens.showResults?.({ ...run.game, continues: contCount, savedSkill: save.skill?.[key], savedBest: save.best[key], savedCombo: save.combo?.[key], shaft: i + 1, shafts: CHAPTERS.length }, run.def, !last);
     if (last && NOTICES.ending && screens.showNotice) screens.showNotice(NOTICES.ending, results, 'Read the ledger');
     else results();
   }, last ? 3500 : 1200);
@@ -754,6 +761,7 @@ let heard = new Set();
 function warnThreats() {
   const list = threats(run.game.enemies, viewCone(), G.playerPos(run.game));
   fb.edges(list);
+  if (run.game.enemies.some((e) => e.alive && e.state === 'windup')) fb.tallyOff(); // J2: the grade never hides an attack
   for (const t of list) if (t.reason === 'windup' && !heard.has(t.id)) audio.play('threat', { pan: Math.sin(t.angle) });
   heard = new Set(list.filter((t) => t.reason === 'windup').map((t) => t.id));
 }
@@ -777,7 +785,7 @@ function tick(now) {
   try { pollPad(dt); } catch (e) { /* a bad pad must never stop the frame */ }
   if (run && !flow.paused) {
     if (slowLeft > 0) slowLeft -= dt;
-    acc += slowLeft > 0 ? dt * 0.35 : dt;
+    acc += slowLeft > 0 ? dt * slowRate : dt;
     let steps = 0;
     while (acc >= STEP && steps < 5) {
       input.duck = input.duckKey || input.duckMouse || !!input.duckPad || !!input.duckTouch;

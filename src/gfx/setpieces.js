@@ -29,6 +29,9 @@ export function createSetPieces(scene) {
   const barGeo = new THREE.CylinderGeometry(1.1, 1.3, 1.6, 7); // P4b: a heap of planks and a handcart (orientation-free)
   const lampGeo = new THREE.CylinderGeometry(0.22, 0.28, 0.68, 8);
   const glass = new THREE.MeshStandardMaterial({ color: 0x6a5230, emissive: 0xffa648, emissiveIntensity: 1.1, roughness: 0.4 });
+  // J3: the brass bell; its own glow, no light
+  const bellGeo = new THREE.LatheGeometry([[0.001, 0.34], [0.09, 0.32], [0.17, 0.24], [0.2, 0.05], [0.23, -0.12], [0.34, -0.25], [0.3, -0.28], [0.001, -0.2]].map(([x, y]) => new THREE.Vector2(x, y)), 20);
+  const brass = new THREE.MeshStandardMaterial({ color: 0xb07c22, emissive: 0x5c3804, emissiveIntensity: 0.8, metalness: 0.45, roughness: 0.35, side: THREE.DoubleSide });
   const discGeo = new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2);
   const glowCanvas = document.createElement('canvas');
   glowCanvas.width = glowCanvas.height = 64;
@@ -44,12 +47,13 @@ export function createSetPieces(scene) {
     const barrel = piece.kind === 'barrel';
     const lamp = piece.kind === 'lamp';
     const bar = piece.kind === 'barricade';
-    const geo = bar ? barGeo : barrel ? barrelGeo : lamp ? lampGeo : rope ? loadGeo : rockGeo;
-    const body = new THREE.Mesh(geo, bar ? wood : barrel ? red : lamp ? glass : rope ? wood : stone);
+    const bell = piece.kind === 'bell';
+    const geo = bell ? bellGeo : bar ? barGeo : barrel ? barrelGeo : lamp ? lampGeo : rope ? loadGeo : rockGeo;
+    const body = new THREE.Mesh(geo, bell ? brass : bar ? wood : barrel ? red : lamp ? glass : rope ? wood : stone);
     body.userData.hit = { kind: 'piece', id: piece.id };
     outlineHull(geo, body);
     let chain = null;
-    if (rope || lamp) { chain = new THREE.Mesh(chainGeo, iron); chain.userData.hit = body.userData.hit; scene.add(chain); }
+    if (rope || lamp || bell) { chain = new THREE.Mesh(chainGeo, iron); chain.userData.hit = body.userData.hit; scene.add(chain); }
     let hoops = null;
     if (barrel || lamp) {
       hoops = new THREE.Group();
@@ -63,7 +67,7 @@ export function createSetPieces(scene) {
   }
 
   // one of each, held hidden for main.js prewarm: compiling mid-ride froze the first rock for 170 ms
-  const warm = ['falling', 'rope', 'barrel', 'lamp', 'barricade'].flatMap((kind) => Object.values(make({ id: 'warm', kind })).filter(Boolean));
+  const warm = ['falling', 'rope', 'barrel', 'lamp', 'barricade', 'bell'].flatMap((kind) => Object.values(make({ id: 'warm', kind })).filter(Boolean));
   warm.push(new THREE.Mesh(discGeo, glow));
   scene.add(warm[warm.length - 1]);
   for (const o of warm) { o.visible = false; o.position.set(0, -200, 0); }
@@ -95,9 +99,15 @@ export function createSetPieces(scene) {
         const k = lit ? 1 + 0.09 * Math.sin(clock * 7) : 1;
         m.body.scale.setScalar(k); m.hoops?.scale.setScalar(k);
       }
+      m.out = e.kind === 'bell' && e.state !== 'live'; // a rung or leaving bell is no target
+      if (e.kind === 'bell') { // drops in, sways; rung it swings hard; unrung it swings up and out
+        const gone = e.state === 'leave' ? e.t * e.t * 9 : 0;
+        m.body.position.y += gone + (e.state === 'live' ? Math.max(0, 0.3 - e.t) * 4 : 0);
+        m.body.rotation.z = e.state === 'rung' ? 0.9 * Math.exp(-3 * e.t) * Math.sin(e.t * 18) : e.state === 'leave' ? e.t * 1.6 : 0.16 * Math.sin(clock * 3);
+      }
       m.hoops?.position.copy(m.body.position);
       if (m.chain) {
-        m.chain.position.set(e.from[0], e.from[1] + 0.4, e.from[2]);
+        m.chain.position.set(e.from[0], e.kind === 'bell' ? m.body.position.y + 0.3 : e.from[1] + 0.4, e.from[2]);
         m.chain.visible = e.state !== 'drop';
       }
     }
@@ -137,13 +147,13 @@ export function createSetPieces(scene) {
   }
 
   // the outline hull and hoops are what the player sees too
-  const pickables = () => [...live.values()].flatMap((m) => [m.body, ...m.body.children, ...(m.chain?.visible ? [m.chain] : []), ...(m.hoops?.children ?? [])]);
+  const pickables = () => [...live.values()].filter((m) => !m.out).flatMap((m) => [m.body, ...m.body.children, ...(m.chain?.visible ? [m.chain] : []), ...(m.hoops?.children ?? [])]);
 
   function dispose() {
     for (const id of [...live.keys()]) remove(id);
     for (const id of [...pools.keys()]) removePool(id);
     for (const o of warm) { scene.remove(o); for (const c of o.children) c.material?.dispose(); }
-    for (const x of [rockGeo, loadGeo, chainGeo, barrelGeo, lampGeo, discGeo, hoopGeo, glass, glow, red, stone, wood, iron]) x.dispose();
+    for (const x of [bellGeo, brass, rockGeo, loadGeo, chainGeo, barrelGeo, lampGeo, discGeo, hoopGeo, glass, glow, red, stone, wood, iron]) x.dispose();
   }
 
   return { sync, pickables, dispose, warm };

@@ -1,5 +1,6 @@
 // FILE: src/ui/hud.js
 // Lanternfall HUD. Plain DOM, no framework. See docs/gfx.md and assets/STYLE.md.
+import { createFlames } from './flames.js';
 //
 // ASSUMPTIONS (core/game.js is not in front of me; these readers are the only
 // places the core is touched, so rename them there if the fields differ):
@@ -35,7 +36,7 @@ function make(parent, tag, cls, text) {
   return n;
 }
 
-export function createHud(root) {
+export function createHud(root, onFlamesOut) {
   const hud = make(root, 'div', 'lf-hud lf-hud--off');
   hud.setAttribute('aria-hidden', 'true');
 
@@ -91,6 +92,7 @@ export function createHud(root) {
   make(cross, 'div', 'lf-cross-ring');
   make(cross, 'div', 'lf-cross-dot');
   cross.hidden = true;
+  const flames = createFlames(cross, onFlamesOut); // J1: the streak
 
   // --- state -------------------------------------------------------------
   const cache = {
@@ -229,6 +231,7 @@ export function createHud(root) {
     }
 
     { const w = game.streak ? game.streak.wicks : 0; if (w !== cache.wicks) { cache.wicks = w; wickEl.textContent = w ? '\u2503'.repeat(Math.min(w, 12)) + ' \u00d7' + (1 + w / 10).toFixed(1) : ''; wickEl.title = 'Untouched stops in a row'; } }
+    flames.update(game.score);
     const combo = Math.max(1, Math.floor(game.score.combo || 1));
     if (combo !== cache.combo) {
       cache.combo = combo;

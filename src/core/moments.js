@@ -1,5 +1,7 @@
 // Moments: pure beat detector. Feed it each batch of core events (one fire() or one update step) with the sim clock;
 // it returns the beats earned. Slow motion is rationed to one per SLOW_GAP seconds; stamps are not.
+import { stopCleared } from './waves.js';
+
 export const SLOW_GAP = 20;
 const LAST_SECS = 0.5;
 const BEATS = { // kind -> [stamp, slowSecs]
@@ -53,4 +55,18 @@ export function feedMoments(m, events, t) {
     return { kind, stamp: kind === 'chain' ? `CHAIN x${kills}` : stamp, slow };
   });
   return { state: { lastSlow, counts, heads, shots }, moments };
+}
+
+// J4: the last enemy of a stop goes down hard: seconds of slow motion for your own shot. Outside the SLOW_GAP ration.
+export const FINISH = { body: 0.35, head: 0.55, rate: 0.3 };
+const NOT_AIM = new Set(['barrelBurst', 'blast', 'setSuccess', 'crush', 'ropeCut']);
+
+export function finisher(events, game, calmMotion) {
+  if (calmMotion || game.phase !== 'stop' || game.boss || game.pursuer) return 0;
+  const stop = game.level.stops[game.rider.stopIndex];
+  if (stop?.chase || stop?.runaway) return 0;
+  if (!events.some((e) => e.type === 'shot') || events.some((e) => NOT_AIM.has(e.type))) return 0;
+  const kills = events.filter((e) => e.type === 'killed' && !e.blast);
+  if (!kills.length || !stopCleared(game.director) || game.enemies.some((e) => e.alive && e.type !== 'lamplighter')) return 0;
+  return kills.some((e) => e.headshot) ? FINISH.head : FINISH.body;
 }

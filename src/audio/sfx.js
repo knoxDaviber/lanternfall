@@ -8,6 +8,7 @@
 // 'playerDead' requires a master lowpass sweep to 200 Hz. A BiquadFilterNode (masterLP, normally wide
 // open at 20 kHz) is inserted between the two so the sweep can be applied without rewiring the graph.
 
+import { stepRate } from '../core/flames.js';
 import { createSampleBank, seamless } from './samples.js';
 import { createMusicPlayer, makeMusic, musicStep } from './music.js';
 import { runawayFeel } from '../core/runawayshow.js';
@@ -765,8 +766,11 @@ export function createAudio() {
     uiClick: () => { click(2600, 0.3); blip(520, 390, 0.08, 0.05); },
   };
 
+  const flamesOut = () => blip(620, 150, 0.4, 0.22); // J1: the streak's flames go out, a falling tone
   const silent = () => {}; // sample-only sounds
-  const ONE_SHOTS = { countTick, countSave, countFail, countStart: silent, countHit: silent, goalBell, sear, unsear, rush, threat, duelBell, duelStill: silent, duelFoul: silent, duelWon: silent, passStart: silent, passLamp: silent, behind: silent, escortStart: silent, escortLost: silent, escortSaved: silent, grab: silent, cue: silent, ropeCut: silent, crush: silent, setFail: silent, setSuccess: silent, find: silent, stopGrade: silent, comboStep: silent, comboBroken: silent,
+  const bellUp = () => blip(1180, 1170, 0.6, 0.14); // J3: the bell comes out, a soft chime
+  const finisherThud = () => { noiseBurst({ t0: ctx.currentTime, dur: 0.45, a: 0.002, type: 'lowpass', freq: 220, freqTo: 50, q: 1, gain: 0.8, wet: 0.25 }); blip(95, 38, 0.45, 0.5); }; // J4: under the kill sound
+  const ONE_SHOTS = { finisher: finisherThud, bellUp, bellRung: () => { goalBell(); duelBell(); }, flamesOut, countTick, countSave, countFail, countStart: silent, countHit: silent, goalBell, sear, unsear, rush, threat, duelBell, duelStill: silent, duelFoul: silent, duelWon: silent, passStart: silent, passLamp: silent, behind: silent, escortStart: silent, escortLost: silent, escortSaved: silent, grab: silent, cue: silent, ropeCut: silent, crush: silent, setFail: silent, setSuccess: silent, find: silent, stopGrade: silent, comboStep: silent, comboBroken: silent,
     ...feedback,
     shot,
     dryFire,
@@ -819,7 +823,7 @@ export function createAudio() {
     if (!fn) return; // ignore unknown names silently
     try {
       const s = SAMPLED[name];
-      if (s && bank.start(s[0], sampleBus, { gain: s[1], rate: rand(0.94, 1.06) })) return;
+      if (s && bank.start(s[0], sampleBus, { gain: s[1], rate: name === 'comboStep' ? stepRate(ev?.n) : rand(0.94, 1.06) })) return;
       fn(ev || {});
     } catch (e) {
       /* a bad event must never break the frame */
@@ -1054,8 +1058,22 @@ export function createAudio() {
 
   // ------------------------------------------------------------- public api
 
+  // silent while the game is not the window in front: the context stops, and nothing may wake it until you are back
+  let away = false;
+  function setAway(on) {
+    away = on;
+    if (!ctx || dead) return;
+    const p = on ? ctx.suspend?.() : ctx.resume?.();
+    p?.catch?.(() => {});
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    addEventListener('blur', () => setAway(true));
+    addEventListener('focus', () => setAway(document.hidden));
+    document.addEventListener('visibilitychange', () => setAway(document.hidden));
+  }
+
   function resume() {
-    if (dead) return;
+    if (dead || away) return;
     if (!ctx) {
       if (!init()) return;
     }

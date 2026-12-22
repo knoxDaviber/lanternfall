@@ -24,9 +24,20 @@ export function makeEvent(def) {
   };
 }
 
+/** J3: the brass bell. game.js holds it in 'wait' until the first wave is dead; up 4 s, then it swings out. */
+export const BELL_SECS = 4;
+function updateBell(event, t) {
+  if (event.state === 'wait') return { event: { ...event, state: 'live', t: 0 }, events: [{ type: 'bellUp', id: event.id, pos: copy(event.pos) }] };
+  if (event.state === 'live' && t >= BELL_SECS - EPS) return { event: { ...event, state: 'leave', t: 0 }, events: [] };
+  if ((event.state === 'leave' && t >= 0.7) || (event.state === 'rung' && t >= 1)) return { event: { ...event, state: 'done', t: 0 }, events: [] };
+  return { event: { ...event, t }, events: [] };
+}
+
 export function updateEvent(event, dt, eye) {
   const events = [];
   const t = event.t + dt;
+
+  if (event.kind === 'bell') return updateBell(event, t);
 
   if (event.state === 'wait') {
     if (t >= event.delay - EPS) {
@@ -96,6 +107,7 @@ export function updateEvent(event, dt, eye) {
 
 export function shootEvent(event) {
   const inPlay = event.state === 'tell' || event.state === 'live';
+  if (event.kind === 'bell' && event.state === 'live') return { event: { ...event, state: 'rung', t: 0 }, events: [{ type: 'bellRung', id: event.id, pos: copy(event.pos) }] };
   if (inPlay && event.kind === 'falling') {
     return {
       event: { ...event, state: 'done', t: 0 },

@@ -138,6 +138,18 @@ addCrate(ch3, 2, 'oil', { delay: 0.5, at: [-3.5, 0, 8], path: [[-3.5, 0, 8], [-0
 
 // P2: where a retry wakes (stop indices, after all inserted stops)
 ch1.checkpoints = [0, 4, 8, 12]; ch2.checkpoints = [0, 4, 7, 11]; ch3.checkpoints = [0, 3, 5, 8, 11]; galleries.checkpoints = [0, 3, 6, 8, 11]; ch4.checkpoints = [0, 3, 5, 8];
+// J3: a brass bell at two stops of chapters 1 to 3; at = [right of the rail, height off the floor, up the track].
+function addBell(ch, stop, at) {
+  const st = ch.track.filter((s) => s.stop).map((s) => s.stop)[stop];
+  st.events = [...(st.events || []), { kind: 'bell', at }];
+}
+addBell(ch1, 3, [-3.5, 2.8, 7]);
+addBell(ch1, 13, [5, 2.8, 7]);
+addBell(ch2, 4, [-2.5, 2.8, 7]);
+addBell(ch2, 10, [-2.5, 2.8, 7]);
+addBell(ch3, 1, [-2.5, 2.8, 7]);
+addBell(ch3, 5, [-2.5, 2.8, 7]);
+
 export const CHAPTERS = [ch1, ch2, ch3, galleries, ch4];
 
 // Saves from the six-entry list count unlocked chapters by index: drop the pithead's slot. Bests are keyed by id and stay valid.

@@ -1,7 +1,7 @@
 // B4: what the crosshair is on, in one short word, and what an oil drop shows. Pure: no three, no DOM.
 import { DROP_LIFE } from './projectiles.js';
 
-const PIECE = { rope: 'ROPE', barrel: 'BARREL', lamp: 'LAMP', barricade: 'BARRICADE', falling: 'ROCK' };
+const PIECE = { rope: 'ROPE', barrel: 'BARREL', lamp: 'LAMP', barricade: 'BARRICADE', falling: 'ROCK', bell: 'BELL' };
 const COUNT = { sign: 'SIGN', draw: 'TARGET', grab: 'HAND', rescue: 'ROPE', lever: 'LEVER' };
 const GUN = { scattergun: 'SHOTGUN', lever: 'RIFLE' };
 const byId = (list, id) => (list || []).find((x) => x.id === id);

@@ -861,15 +861,6 @@
 .lf-pop--head { font-size: calc(17px * var(--lf-ui, 1)); }
 .lf-cross { width: calc(28px * var(--lf-ui, 1)); height: calc(28px * var(--lf-ui, 1)); }
 
-/* results: everything on one screen, so the ledger runs in two columns */
-.lf-scr-layer[data-screen="results"] .lf-scr-page { max-width: 60rem; padding-top: 16px; padding-bottom: 12px; }
-.lf-scr-layer[data-screen="results"] .lf-scr-rule { margin: 10px 0; }
-.lf-scr-layer[data-screen="results"] .lf-scr-ledger { display: grid; grid-template-columns: 1fr 1fr; column-gap: 2.5rem; align-content: start; max-width: none; margin: 0 0 6px; }
-.lf-scr-layer[data-screen="results"] .lf-scr-row { padding: 4px 0 3px; }
-.lf-scr-layer[data-screen="results"] .lf-scr-rank-wrap { margin: 8px 0; }
-.lf-scr-layer[data-screen="results"] .lf-scr-rank { font-size: 88px; }
-.lf-scr-layer[data-screen="results"] .lf-scr-close { margin: 4px 0; }
-.lf-scr-layer[data-screen="results"] .lf-scr-foot { margin-top: 10px; padding-top: 8px; }
 
 /* menus use an arrow, not the body crosshair */
 .lf-scr-layer--on { cursor: default; }
@@ -904,7 +895,7 @@ body.lf-touch .lf-menuhint { display: none; }
 
 /* B4: the crosshair names what it is on; oil drops ask to be shot */
 .lf-cross.lf-cross--enemy[data-style] .lf-cross-ring, .lf-cross.lf-cross--enemy .lf-cross-ring { border-color: var(--lf-amber); border-width: 3px; box-shadow: 0 0 8px var(--lf-amber); transform: scale(.55); }
-.lf-cross-word { position: absolute; left: 50%; top: calc(100% + 4px); transform: translateX(-50%); white-space: nowrap; font: calc(18px * var(--lf-ui, 1)) var(--lf-serif); letter-spacing: .12em; color: #f4efe4; text-shadow: 0 0 6px #000, 0 1px 2px #000; }
+.lf-cross-word { position: absolute; left: 50%; top: calc(100% + 18px * var(--lf-ui, 1)); transform: translateX(-50%); white-space: nowrap; font: calc(18px * var(--lf-ui, 1)) var(--lf-serif); letter-spacing: .12em; color: #f4efe4; text-shadow: 0 0 6px #000, 0 1px 2px #000; }
 .lf-drops { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
 .lf-drop { position: absolute; left: 0; top: 0; }
 .lf-drop-ring { position: absolute; left: -38px; top: -38px; width: 72px; height: 72px; border: 2px solid var(--lf-amber); border-radius: 50%; box-shadow: 0 0 4px #000, inset 0 0 4px #000; }
@@ -932,3 +923,62 @@ body.lf-touch .lf-menuhint { display: none; }
 
 /* B8: into the mine */
 .lf-dark { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+
+/* J1: the streak, a ring of nine flames around the crosshair */
+.lf-streak { position: absolute; left: 50%; top: 50%; }
+.lf-streak i { position: absolute; width: calc(8px * var(--lf-ui, 1)); height: calc(14px * var(--lf-ui, 1)); left: calc(var(--x) * 25px * var(--lf-ui, 1) - 4px * var(--lf-ui, 1)); top: calc(var(--y) * 25px * var(--lf-ui, 1) - 7px * var(--lf-ui, 1)); }
+.lf-streak i::before { content: ''; position: absolute; inset: 0; clip-path: polygon(50% 0, 66% 24%, 92% 56%, 88% 84%, 68% 100%, 32% 100%, 12% 84%, 8% 56%, 34% 24%); background: rgba(217, 207, 191, .1); }
+.lf-streak i.on { filter: drop-shadow(0 0 3px #ff9a30); }
+.lf-streak i.on::before { background: radial-gradient(ellipse 50% 42% at 50% 74%, #fff6d0, #ffb53e 55%, #d2551a 100%); }
+.lf-streak b { position: absolute; left: -15%; top: 10%; width: 130%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, rgba(190,184,174,.9), rgba(150,145,138,0) 70%); }
+
+/* J5: the results page, one ledger spread. Nothing under 14px; the space is used, not shrunk into. */
+.lf-scr-page.lf-res { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1.4fr); grid-template-rows: auto 1fr auto auto; grid-template-areas: "head head head" "left figures plate" "rail rail rail" "foot foot foot"; column-gap: 4vw; row-gap: 1.8vmin; width: 90vw; max-width: none; min-height: 90vh; margin: 4vh auto; padding: 0; font-size: max(15px, 2.3vmin); }
+.lf-res-head { grid-area: head; display: flex; justify-content: space-between; align-items: baseline; gap: 24px; padding-bottom: 1.4vmin; border-bottom: 1px solid var(--lf-rule); }
+.lf-res-head .lf-scr-heading { font-size: max(32px, 7vmin); }
+.lf-res-shaft, .lf-res-label { font-family: var(--lf-sc); font-size: max(14px, 1em); letter-spacing: .1em; color: rgba(217, 207, 191, .7); }
+.lf-res-left { grid-area: left; align-self: center; }
+.lf-res-stamp { display: inline-block; min-width: 1.15em; margin: .04em 0 .08em; padding: 0 .12em; border: .035em double var(--lf-oxblood); color: #a8231b; font-family: var(--lf-black); font-size: max(80px, min(28vmin, 12vw)); line-height: 1.1; text-align: center; transform: rotate(-4deg); }
+.lf-res-stamp--high { border-color: var(--lf-amber); color: var(--lf-amber); }
+.lf-res-score { font-family: var(--lf-serif); font-size: 2.1em; letter-spacing: .08em; font-variant-numeric: tabular-nums; color: var(--lf-amber); }
+.lf-res-next { margin: 1.4vmin 0 0; line-height: 1.3; }
+.lf-res-close { margin: 1.4vmin 0 0; font-style: italic; }
+.lf-res-figures { grid-area: figures; align-self: center; }
+.lf-res-figures .lf-scr-row { display: grid; grid-template-columns: minmax(0, 1fr) 5.2em 3.4em; align-items: baseline; gap: 8px; margin: 0; padding: .9vmin 0; border-bottom: 1px solid var(--lf-rule); font-size: 1em; }
+.lf-res-figures .lf-scr-row > span { text-align: right; font-size: 1em; }
+.lf-res-figures .lf-scr-row > span:first-child { text-align: left; }
+.lf-res-figures .lf-scr-row-label::after { content: none; }
+.lf-res-figures .lf-scr-row-label { white-space: normal; letter-spacing: .06em; line-height: 1.15; }
+.lf-res-figures .lf-res-best { color: rgba(217, 207, 191, .6); }
+.lf-res-figures .lf-res-big > span { font-size: 1.7em; color: var(--lf-amber); }
+.lf-res-figures .lf-res-big .lf-res-best { font-size: 1em; color: rgba(217, 207, 191, .6); }
+.lf-res-figures .lf-res-cols { font-family: var(--lf-sc); color: rgba(217, 207, 191, .6); }
+.lf-res-plate { grid-area: plate; align-self: center; margin: 0; text-align: left; }
+.lf-res-frame { position: relative; border: 1px solid var(--lf-rule); padding: 6px; }
+.lf-res-frame img { display: block; width: 100%; max-height: 54vh; aspect-ratio: 4 / 5; object-fit: cover; }
+.lf-res-noplate img { display: none; }
+.lf-res-noplate .lf-res-frame { border: 0; }
+.lf-res-seal { position: absolute; right: -10px; bottom: -14px; padding: .2em .7em; border: 3px double var(--lf-bone); background: var(--lf-oxblood); font-family: var(--lf-sc); font-size: 1.4em; letter-spacing: .1em; transform: rotate(-9deg); }
+.lf-res-noplate .lf-res-seal { position: static; display: inline-block; }
+.lf-res-plate figcaption { margin-top: 1.4vmin; }
+.lf-res-rail { grid-area: rail; display: flex; align-items: flex-end; border-top: 1px solid var(--lf-rule); padding-top: 1vmin; }
+.lf-res-tie { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.lf-res-lamps { display: flex; gap: 4px; min-height: 18px; }
+.lf-res-lamp { width: 12px; height: 16px; box-sizing: border-box; border: 1px solid var(--lf-bone); border-radius: 50% 50% 40% 40%; }
+.lf-res-lamp--lit { border-color: var(--lf-amber); background: var(--lf-amber); }
+.lf-res-grade { font-size: max(20px, 1.7em); line-height: 1.3; min-height: 1.3em; }
+.lf-res-grade--S { color: var(--lf-amber); }
+.lf-res-grade--D { color: #c0392b; }
+/* the sleeper and the two rails running through it */
+.lf-res-sleeper { position: relative; width: 100%; height: 20px; border-top: 2px solid var(--lf-brass); border-bottom: 2px solid var(--lf-brass); margin: 4px 0; }
+.lf-res-sleeper::before { content: ''; position: absolute; left: calc(50% - 4px); top: -7px; width: 8px; height: 30px; background: #5a4630; }
+.lf-res .lf-clickon { grid-area: foot; position: static; flex-direction: row; justify-content: space-between; align-items: baseline; }
+.lf-res .lf-clickon .lf-scr-side { position: static; margin: 0; }
+@media (max-aspect-ratio: 13/10) {
+  .lf-scr-page.lf-res { display: block; min-height: 0; }
+  .lf-res-head { flex-wrap: wrap; }
+  .lf-res-left, .lf-res-figures, .lf-res-rail, .lf-res .lf-clickon { margin-top: 2vmin; }
+  .lf-res-plate { display: none; }
+}
+.lf-res-figures .lf-res-big .lf-scr-row-label { white-space: nowrap; }
+@media (max-aspect-ratio: 13/10) { .lf-res .lf-scr-link.lf-scr-go { font-size: max(18px, min(30px, 3.6vw)); } }

@@ -37,6 +37,10 @@ export function createFeedback(root) {
     "font:italic calc(22px * var(--lf-ui,1))/1.35 'IM Fell English',serif;text-shadow:0 0 6px #000,0 1px 2px #000");
   const stamp = make(layer, 'position:fixed;right:14%;top:24%;width:1.5em;text-align:center;opacity:0;pointer-events:none;color:#c8452f;' +
     "border:5px double currentColor;font:calc(84px * var(--lf-ui,1))/1.4 'IM Fell English SC',serif;text-shadow:0 0 8px #000");
+  // J2: why the grade, under the stamp, at the side of the view
+  const tally = make(layer, 'position:fixed;right:5%;top:calc(24% + 148px * var(--lf-ui,1));text-align:right;white-space:nowrap;pointer-events:none;color:#e8dfce;' +
+    "font:calc(22px * var(--lf-ui,1))/1.45 'IM Fell English SC',serif;letter-spacing:.06em;text-shadow:0 0 6px #000,0 2px 3px #000");
+  const rows = [0, 1, 2].map(() => make(tally, 'opacity:0'));
   const moment = make(layer, 'position:fixed;left:50%;top:16%;transform:translateX(-50%) rotate(-3deg);padding:0 .5em;white-space:nowrap;opacity:0;pointer-events:none;color:#c8452f;' +
     "border:4px double currentColor;font:calc(56px * var(--lf-ui,1))/1.3 'IM Fell English SC',serif;text-shadow:0 0 8px #000");
   const red = make(layer, full + 'opacity:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(150,20,12,.85))');
@@ -45,17 +49,17 @@ export function createFeedback(root) {
   const rubbleR = make(layer, 'position:fixed;right:0;top:0;width:34vw;height:100vh;opacity:0;pointer-events:none;background:linear-gradient(270deg,#16120e 55%,rgba(22,18,14,0))');
   const arc = make(layer, 'position:fixed;left:50%;top:50%;width:46vmin;height:46vmin;margin:-23vmin 0 0 -23vmin;border-radius:50%;opacity:0;' +
     'border:6px solid transparent;border-top-color:#e0321e;pointer-events:none');
-  const msg = make(layer, 'position:fixed;left:50%;top:62%;transform:translateX(-50%);white-space:nowrap;opacity:0;' +
+  const msg = make(layer, 'position:fixed;left:50%;top:64%;transform:translateX(-50%);white-space:nowrap;opacity:0;' +
     "font:calc(24px * var(--lf-ui,1)) 'IM Fell English SC',serif;letter-spacing:.06em;text-shadow:0 0 6px #000,0 2px 3px #000");
   const cover = make(layer, 'position:fixed;left:50%;bottom:7%;transform:translateX(-50%);display:none;color:#d9cfbf;' +
     "font:calc(22px * var(--lf-ui,1)) 'IM Fell English SC',serif;text-shadow:0 0 6px #000");
 
   // under the crosshair, apart from `msg`, so it never talks over a cue ("Now!", "Duck!")
-  const note = make(layer, 'position:fixed;left:50%;top:calc(50% + 34px);transform:translateX(-50%);white-space:nowrap;opacity:0;' +
+  const note = make(layer, 'position:fixed;left:50%;top:calc(50% + 24px + 32px * var(--lf-ui,1));transform:translateX(-50%);white-space:nowrap;opacity:0;' +
     "font:calc(21px * var(--lf-ui,1)) 'IM Fell English SC',serif;letter-spacing:.08em;text-shadow:0 0 6px #000,0 1px 2px #000");
 
   // a Lamplighter under the crosshair: a crossed-out white ring and his name, for as long as the aim stays on him
-  const friend = make(layer, 'position:fixed;left:50%;top:calc(50% + 34px);transform:translateX(-50%);white-space:nowrap;opacity:0;color:#f4efe4;pointer-events:none;' +
+  const friend = make(layer, 'position:fixed;left:50%;top:calc(50% + 24px + 32px * var(--lf-ui,1));transform:translateX(-50%);white-space:nowrap;opacity:0;color:#f4efe4;pointer-events:none;' +
     "font:calc(21px * var(--lf-ui,1)) 'IM Fell English SC',serif;letter-spacing:.12em;text-shadow:0 0 6px #000,0 1px 2px #000");
   friend.textContent = 'LAMPLIGHTER';
 
@@ -180,6 +184,16 @@ export function createFeedback(root) {
       fade(stamp, [{ opacity: 0, transform: 'rotate(-9deg) scale(2.2)' }, { opacity: 1, transform: 'rotate(-9deg) scale(1)', offset: 0.12 },
         { opacity: 1, transform: 'rotate(-9deg) scale(1)', offset: 0.75 }, { opacity: 0, transform: 'rotate(-9deg) scale(1)' }], 1900);
     },
+    /** J2: three lines, one after another, all up within 0.9 s and gone by 2 s */
+    tally(lines) {
+      rows.forEach((row, i) => {
+        row.textContent = lines[i];
+        const at = (0.2 + 0.25 * i) / 1.95;
+        fade(row, [{ opacity: 0 }, { opacity: 0, offset: at }, { opacity: 1, offset: at + 0.08 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }], 1950);
+      });
+    },
+    /** J2: a wind-up takes the whole grade off the screen at once */
+    tallyOff() { for (const el of [stamp, ...rows]) for (const a of el.getAnimations()) a.cancel(); },
     /** list from core threats(): {angle, reason}. Wind-ups burn brighter than mere closeness. */
     edges(list) {
       const flicker = 0.75 + 0.25 * Math.sin(performance.now() / 45);

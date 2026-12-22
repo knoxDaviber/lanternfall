@@ -66,13 +66,6 @@ import { SETTING_ROWS } from './settings.js';
  *  - Rank thresholds are the sheet values scaled by 0.25 (a chapter is a quarter).
  */
 
-const RANK_TIERS = [
-  { min: 60000, letter: 'S' },
-  { min: 40000, letter: 'A' },
-  { min: 25000, letter: 'B' },
-  { min: 12000, letter: 'C' },
-];
-const RANK_SCALE = 1.4; // claude: chapters score 45-80k; S needs a near-perfect run
 
 const NOTICE_LINES = [
   'The lamp in No. 4 shaft is out.',
@@ -116,14 +109,10 @@ function oilText(game) {
 
 const LETTERS = ['S', 'A', 'B', 'C', 'D'];
 export function rankFor(score, continues = 0) {
-  const value = Number(typeof score === 'number' ? score : score && score.score) || 0;
-  let i = RANK_TIERS.findIndex((t) => value >= t.min * RANK_SCALE);
-  if (i < 0) i = LETTERS.length - 1;
-  return LETTERS[Math.min(LETTERS.length - 1, i + continues)]; // each continue costs one letter
+  return rankForScore(Number(typeof score === 'number' ? score : score && score.score) || 0, continues);
 }
 
-import { routeSecrets } from '../core/game.js';
-import { rankWithHits, skillRows, sealed as sealedRun, deathLine, fitZoom } from '../core/results.js';
+import { rankWithHits, skillRows, sealed as sealedRun, deathLine, fitZoom, rankForScore, nextRankLine, railModel } from '../core/results.js';
 
 /* --- factory ------------------------------------------------------------- */
 
@@ -544,62 +533,91 @@ export function createScreens(root, handlers) {
 
   /* --- results ---------------------------------------------------------- */
 
-  // one screen, no scrolling (user, 12-22): two columns in ui.css, and a small window shrinks the page
+  // one screen, no scrolling (user, 12-22): the spread is sized in ui.css; a window too small for it shrinks it
   function fitResults() {
     const page = current === 'results' && layer?.querySelector('.lf-scr-page');
     if (!page) return;
     page.style.zoom = '';
-    for (const part of page.children) part.style.zoom = '';
     const need = layer.scrollHeight, have = layer.clientHeight;
-    if (need > have) for (const part of page.parentNode.children) part.style.zoom = fitZoom(parseFloat(getComputedStyle(part).zoom) || 1, need, have).toFixed(3);
+    if (need > have) page.style.zoom = fitZoom(1, need, have).toFixed(3);
   }
   addEventListener('resize', () => setTimeout(fitResults, 0));
 
+  // J5: a ledger spread. Head, rank at the left, figures in the middle, the chapter's plate, the run as a rail.
   function showResults(game, chapterDef, hasNext) {
     present('results', (page, host) => {
       const score = (game && game.score) || {};
       const name = (chapterDef && chapterDef.name) || 'Shaft';
+      const deaths = game?.continues || 0;
+      const saved = game?.savedSkill || {};
+      page.classList.add('lf-res');
 
-      page.appendChild(heading(name + '. Done.'));
-      page.appendChild(el('div', 'lf-scr-rule'));
+      const head = el('div', 'lf-res-head');
+      head.appendChild(heading(name + '. Done.'));
+      if (game?.shaft) head.appendChild(el('span', 'lf-res-shaft', `Shaft ${game.shaft} of ${game.shafts}`));
+      page.appendChild(head);
 
-      const ledger = el('div', 'lf-scr-ledger');
-      for (const r of skillRows(game, game?.continues || 0, game?.savedSkill || {})) { // P7b: hits taken first and largest
-        const row = ledgerRow(r.label, r.value + (r.best !== null ? '   (best ' + r.best + ')' : ''));
-        if (r.big) row.style.cssText = 'font-size:1.6em;color:#ffd08a';
+      const letter = rankWithHits(rankFor(score, deaths), deaths, game?.streak?.hits || 0);
+      const left = el('div', 'lf-res-left');
+      left.appendChild(el('div', 'lf-res-label', 'Rank'));
+      left.appendChild(el('div', 'lf-res-stamp' + (letter === 'S' || letter === 'A' ? ' lf-res-stamp--high' : ''), letter));
+      left.appendChild(el('div', 'lf-res-score', pad7(score.score)));
+      if (game?.savedBest) left.appendChild(el('div', 'lf-res-label', 'Best ' + pad7(game.savedBest)));
+      left.appendChild(el('p', 'lf-res-next', nextRankLine(Number(score.score) || 0, deaths, game?.streak?.hits || 0)));
+      if (!hasNext && chapterDef?.id === 'lamp') left.appendChild(el('p', 'lf-res-close', 'The Great Lamp burns. Hollowmere sleeps.'));
+      page.appendChild(left);
+
+      const ledger = el('div', 'lf-res-figures');
+      const figure = (label, value, best, big) => {
+        const row = ledgerRow(label, value);
+        row.appendChild(el('span', 'lf-res-best', best === null || best === undefined ? '' : String(best)));
+        if (big) row.classList.add('lf-res-big');
         ledger.appendChild(row);
-      }
-      if (sealedRun(game)) ledger.appendChild(ledgerRow('Seal', 'Untouched \u25cf'));
-      ledger.appendChild(ledgerRow('Score', pad7(score.score)));
-      ledger.appendChild(ledgerRow('Accuracy', accuracyText(score)));
-      ledger.appendChild(ledgerRow('Hollows put down', String(score.kills || 0)));
-      ledger.appendChild(ledgerRow('Oil left', oilText(game)));
-      ledger.appendChild(ledgerRow('Best run without a miss', String(score.bestStreak || 0)));
-      if (game && game.lampKept !== undefined && chapterDef?.id !== 'lamp') ledger.appendChild(ledgerRow('Lamps kept', game.lampKept ? 'Lit' : 'Out')); // E4: no text says what it is for
-      if (game?.continues) ledger.appendChild(ledgerRow('Continues', String(game.continues)));
+      };
+      const cols = el('div', 'lf-scr-row lf-res-cols');
+      for (const t of ['', 'This run', 'Best']) cols.appendChild(el('span', t === 'Best' ? 'lf-res-best' : null, t));
+      ledger.appendChild(cols);
+      const [hits, untouched, died] = skillRows(game, deaths, saved); // P7b: hits taken first and largest
+      figure(hits.label, hits.value, hits.best, true);
+      figure('Accuracy', accuracyText(score));
+      figure('Hollows put down', String(score.kills || 0));
+      figure(died.label, died.value);
+      figure(untouched.label, untouched.value, untouched.best);
+      figure('Best run without a miss', String(score.bestStreak || 0), game?.savedCombo);
+      figure('Oil left', oilText(game));
       const way = game?.routeSet ? game.route : null;
-      if (way === 'side') ledger.appendChild(ledgerRow('Way', 'By the low street'));
-      const secs = game?.level ? routeSecrets(game.level, way) : [];
-      if (secs.length) { // P9: small lamps, lit = found; a missed one says only which ride
-        const done = game.secretsDone || [];
-        ledger.appendChild(ledgerRow('Secrets', secs.map((x) => (done.includes(x.id) ? '\u25cf' : '\u25cb')).join(' ')));
-        const rides = secs.map((x, i) => (done.includes(x.id) ? null : x.ride)).filter((r) => r != null);
-        if (rides.length) ledger.appendChild(ledgerRow('Missed', rides.map((r) => `on the way to stop ${r + 1}`).join(', ')));
-      } else if (game?.findsTotal) ledger.appendChild(ledgerRow('Finds', `${game.finds}/${game.findsTotal}`));
-      if (game?.grades?.length) ledger.appendChild(ledgerRow('Stops', game.grades.join(' ')));
+      if (game?.findsTotal && !(game.level && routeSecrets(game.level, way).length)) figure('Finds', `${game.finds}/${game.findsTotal}`);
       page.appendChild(ledger);
 
-      const rankWrap = el('div', 'lf-scr-rank-wrap');
-      rankWrap.appendChild(el('span', 'lf-scr-rank-label', 'Rank'));
-      rankWrap.appendChild(el('span', 'lf-scr-rank', rankWithHits(rankFor(score, game?.continues || 0), game?.continues || 0, game?.streak?.hits || 0)));
-      page.appendChild(rankWrap);
+      const right = el('figure', 'lf-res-plate');
+      const frame = el('div', 'lf-res-frame');
+      const img = el('img');
+      img.alt = '';
+      img.onerror = () => right.classList.add('lf-res-noplate');
+      if (chapterDef?.id) img.src = `assets/ui/plate_${chapterDef.id}.jpg`; else right.classList.add('lf-res-noplate');
+      frame.appendChild(img);
+      if (sealedRun(game)) frame.appendChild(el('span', 'lf-res-seal', 'Untouched'));
+      right.appendChild(frame);
+      const caption = [];
+      if (game && game.lampKept !== undefined && chapterDef?.id !== 'lamp') caption.push('Lamps kept: ' + (game.lampKept ? 'lit' : 'out')); // E4: no text says what it is for
+      if (way === 'side') caption.push('Way: by the low street');
+      for (const line of caption) right.appendChild(el('figcaption', 'lf-res-label', line));
+      page.appendChild(right);
 
-      if (!hasNext) {
-        page.appendChild(el('p', 'lf-scr-close', 'The Great Lamp burns. Hollowmere sleeps.'));
+      const rail = el('div', 'lf-res-rail');
+      for (const stop of railModel(game?.level, way, game?.grades || [], game?.secretsDone || [])) {
+        const tie = el('div', 'lf-res-tie');
+        const lamps = el('div', 'lf-res-lamps');
+        for (const x of stop.secrets) lamps.appendChild(el('i', 'lf-res-lamp' + (x.found ? ' lf-res-lamp--lit' : '')));
+        tie.appendChild(lamps);
+        tie.appendChild(el('span', 'lf-res-grade lf-res-grade--' + (stop.grade || 'none'), stop.grade || ''));
+        tie.appendChild(el('i', 'lf-res-sleeper'));
+        rail.appendChild(tie);
       }
+      page.appendChild(rail);
 
       const quit = () => { if (typeof h.onQuit === 'function') h.onQuit(); };
-      const { foot } = goLine(host, 'results', 'Click anywhere to go on', hasNext ? () => { if (typeof h.onNext === 'function') h.onNext(); } : quit);
+      const { foot } = goLine(page, 'results', 'Click anywhere to go on', hasNext ? () => { if (typeof h.onNext === 'function') h.onNext(); } : quit);
       if (hasNext) foot.appendChild(link('Back to the surface', 'lf-scr-side', quit));
     });
     fitResults();

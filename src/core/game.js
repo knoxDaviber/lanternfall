@@ -73,6 +73,13 @@ const WEAK_PTS = 500;
 
 /** Points for shooting a falling piece out of the air. */
 const PIECE_PTS = 150;
+const BELL_PTS = 250; // times the multiplier: points only, no oil
+
+/** J3: how many must die before the bell comes out: the first wave of the stop. */
+const firstWave = (spawns = []) => {
+  const first = Math.min(...spawns.map((d) => d.delay || 0));
+  return spawns.filter((d) => (d.delay || 0) <= first + 0.5).reduce((n, d) => n + (d.count || 1), 0);
+};
 /** Oil for each step the combo multiplier climbs; buckshot shells for an S stop. */
 const COMBO_OIL = 2;
 const S_SHELLS = 4;
@@ -238,6 +245,8 @@ function applyKill(s, ev, type) {
   // P6: the lesson's first kill always leaves oil, whatever the roll said
   if (!s.dropped && s.lesson && !(ev.drop > 0) && typeDef(type)?.dropSize > 0) ev = { ...ev, drop: typeDef(type).dropSize, sure: true };
   s.score = onKill(s.score, s.t, killKind(type, ev.headshot));
+  if (s.stopStats) s.stopStats = { ...s.stopStats, kills: s.stopStats.kills + 1 };
+  if (ev.headshot && s.stopStats) s.stopStats = { ...s.stopStats, heads: s.stopStats.heads + 1 };
   // F2: oil drops by need: the chance factor by oil band (above 60, 35 to 60, below 35); a factor over 1 makes the drop bigger instead
   const bands = s.level.drops ?? [1, 1.2, 1.2];
   const f = bands[s.player.oil > 60 ? 0 : s.player.oil >= 35 ? 1 : 2];
@@ -292,7 +301,7 @@ function applyDamage(s, amount, id) {
   if (!(s.player.oil < before)) return false;
   s.lastHit = before - s.player.oil; // the oil really lost, for playerHit.dmg
   s.score = onDamage(s.score);
-  if (s.stopStats) s.stopStats = { ...s.stopStats, damage: s.stopStats.damage + before - s.player.oil };
+  if (s.stopStats) s.stopStats = { ...s.stopStats, damage: s.stopStats.damage + before - s.player.oil, taken: s.stopStats.taken + 1 };
   return true;
 }
 
@@ -326,7 +335,7 @@ function handOver(s, events) {
 }
 
 /** A5: what lies at `u` can be had on this way. Before the fork (route unknown: null) everything counts. */
-function onRoute(level, u, route) {
+export function onRoute(level, u, route) {
   const mid = level.fork?.mid;
   if (!mid || !route) return true;
   const only = u > mid[0] && u < mid[1] ? 'side' : u > mid[1] && u < mid[2] ? 'main' : null;
@@ -376,7 +385,7 @@ function updatePass(s, before, events) {
     if (!s.passing && now >= at - PASS.before) {
       s.passing = { index: i, t0: s.t };
       s.braziers = stopBraziers(stop);
-      s.stopStats = { index: i, t0: s.t, clock: 0, shots: s.score.shots, hits: s.score.hits, damage: 0, pts0: s.score.score }; // the scare sights time from it
+      s.stopStats = { index: i, t0: s.t, clock: 0, shots: s.score.shots, hits: s.score.hits, damage: 0, taken: 0, heads: 0, kills: 0, pts0: s.score.score }; // the scare sights time from it
       addFinds(s, stop);
       events.push({ type: 'passStart', index: i });
     }
@@ -414,7 +423,7 @@ function gradeEnd(s, events, timedOut) {
   s.grades = (s.grades || []).concat(grade);
   { const r = streakStop(s.streak || makeStreak(), { hit: st.damage > 0, timedOut, stopPoints: s.score.score - (st.pts0 || 0) }); // P7b
     s.streak = r.streak; events.push(...r.events); if (r.bonus) s.score = { ...s.score, score: s.score.score + r.bonus }; }
-  events.push({ type: 'stopGrade', grade, index: st.index });
+  events.push({ type: 'stopGrade', grade, index: st.index, shots: s.score.shots - st.shots, hits: s.score.hits - st.hits, heads: st.heads, damage: st.damage, taken: st.taken });
   if (grade === 'S') {
     addRounds(s, S_SHELLS, events, 'cleanWork');
   }
@@ -438,6 +447,7 @@ function updatePieces(s, dt, events) {
   if (!s.pieces?.length) return;
   const eye = playerPos(s);
   s.pieces = s.pieces.map((p) => {
+    if (p.kind === 'bell' && p.state === 'wait' && !((s.stopStats?.kills || 0) >= p.need)) return p;
     const res = updateEvent(p, dt, eye);
     for (const ev of res.events) {
       events.push(ev);
@@ -689,11 +699,11 @@ export function updateGame(g, dt, input) {
       s.braziers = stopBraziers(stop);
       s.phase = 'stop';
       s.projectiles = s.projectiles.filter((p) => !p.crate); // a crate left behind is gone
-      s.pieces = (stop?.events || []).map(makeEvent);
+      s.pieces = (stop?.events || []).map((d) => makeEvent(d.kind === 'bell' ? { ...d, need: firstWave(stop.spawns) } : d));
       s.counts = [];
       s.innocentShot = false;
       for (const d of stop?.countdowns || []) { const r = startCountdown({ ...makeCountdown(d), dmg: d.dmg || 0, reward: d.reward || 0 }); s.counts.push(r.countdown); events.push(...r.events); }
-      s.stopStats = { index, t0: s.t, clock: (stop && stop.clock) || 60, shots: s.score.shots, hits: s.score.hits, damage: 0, pts0: s.score.score };
+      s.stopStats = { index, t0: s.t, clock: (stop && stop.clock) || 60, shots: s.score.shots, hits: s.score.hits, damage: 0, taken: 0, heads: 0, kills: 0, pts0: s.score.score };
       addFinds(s, stop);
       if (stop && stop.boss) { s.boss = makeBoss(stop.boss.pos, s.rng); s.weak = makeWeak(); } // claude: boss stop
       events.push({ type: 'stopStart', index, boss: !!(stop && stop.boss) });
@@ -1120,7 +1130,9 @@ function shot(g, hit, aim) {
       }
     }
     s.score = onHit(s.score);
-    s.score = { ...s.score, score: s.score.score + PIECE_PTS };
+    const rung = res.events.find((e) => e.type === 'bellRung');
+    if (rung) rung.pts = BELL_PTS * s.score.combo;
+    s.score = { ...s.score, score: s.score.score + (rung ? rung.pts : PIECE_PTS) };
     events.push(...res.events);
     for (const ev of res.events) if (ev.type === 'setSuccess') perfectFall(s, ev, events);
     return { game: s, events };
