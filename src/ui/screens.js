@@ -113,6 +113,7 @@ export function rankFor(score, continues = 0) {
 }
 
 import { rankWithHits, skillRows, sealed as sealedRun, deathLine, fitZoom, rankForScore, nextRankLine, railModel } from '../core/results.js';
+import { routeSecrets } from '../core/game.js';
 
 /* --- factory ------------------------------------------------------------- */
 
