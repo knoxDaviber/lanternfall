@@ -1,6 +1,7 @@
 // Feedback for every action: hit markers, short messages, reload ring, damage direction.
 // Uses element.animate so it needs almost no CSS.
 import { markLook, toneColor, crossColor } from './hudopts.js';
+import { padify } from '../play/gamepad.js';
 
 /** What one trigger pull did, from its events: { kind, text? } or null if nothing fired. */
 export function classifyShot(events) {
@@ -151,7 +152,7 @@ export function createFeedback(root) {
     },
     friend(on) { friend.style.opacity = on ? 1 : 0; noRing.style.opacity = on ? 1 : 0; },
     say(text, color = '#e8dfce', ms = 1100, big = false) {
-      msg.textContent = text;
+      msg.textContent = padify(text); // keys become pad or touch buttons
       // always a full size: blank would drop the line to the page's default, not back to 24px
       msg.style.fontSize = `calc(${big === true ? 34 : big || 24}px * var(--lf-ui,1))`;
       msg.style.color = color;

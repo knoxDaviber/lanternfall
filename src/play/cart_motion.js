@@ -45,6 +45,6 @@ export function cartSway(t, calm) {
 export function counterTurn(aim, turn) {
   const ax = aim && Number.isFinite(aim.x) ? aim.x : 0;
   const ay = aim && Number.isFinite(aim.y) ? aim.y : 0;
-  const tr = Number.isFinite(turn) ? turn : 1;
-  return { x: -ay * TURN_PITCH * tr, y: ax * TURN_YAW * tr };
+  const tr = Number.isFinite(turn) ? { x: turn, y: turn } : turn || { x: 1, y: 1 }; // touch turns by its own amount each way
+  return { x: -ay * TURN_PITCH * tr.y, y: ax * TURN_YAW * tr.x };
 }

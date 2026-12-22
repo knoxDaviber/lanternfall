@@ -73,7 +73,7 @@ const NOTICE_LINES = [
   'Those who went below have not come up.',
 ];
 
-import { padify } from '../play/gamepad.js';
+import { padify, device } from '../play/gamepad.js';
 import { clickOn, newScreen } from './clickon.js';
 import { flame } from './flame.js';
 const CONTROLS_NOTE =
@@ -438,9 +438,11 @@ export function createScreens(root, handlers) {
       page.appendChild(heading('Settings.'));
       page.appendChild(el('div', 'lf-scr-rule'));
       const st = typeof h.getSettings === 'function' ? h.getSettings() : {};
+      const touch = device.last === 'touch';
       for (const { label, key, opts, range } of SETTING_ROWS) {
+        if (touch && key === 'turn') continue; // the slide sets how far the view turns
         const row = el('div', 'lf-scr-row');
-        row.appendChild(el('span', 'lf-scr-row-label', label));
+        row.appendChild(el('span', 'lf-scr-row-label', touch && key === 'sens' ? 'Aim speed' : label));
         const val = el('span', 'lf-scr-row-value');
         if (range) val.appendChild(slider(key, range, st[key]));
         for (const [name, v] of opts || []) {
@@ -488,7 +490,7 @@ export function createScreens(root, handlers) {
       for (const line of n.lines) body.appendChild(el('p', 'lf-scr-doc-line', line));
       page.appendChild(body);
       page.appendChild(el('div', 'lf-scr-doc-signed', n.signed));
-      const text = label === 'Go down' ? 'Click anywhere to start' : label === 'Back' ? 'Back' : 'Click anywhere to go on';
+      const text = padify(label === 'Go down' ? 'Click anywhere to start' : label === 'Back' ? 'Back' : 'Click anywhere to go on');
       // the ledger notice comes straight out of the last fight: it waits like the results do
       const { foot, go } = goLine(host, label === 'Read the ledger' ? 'results' : 'notice', wait ? 'Loading' : text, onDone, !wait);
       if (!wait) return;
@@ -522,7 +524,7 @@ export function createScreens(root, handlers) {
       page.appendChild(ledger);
       page.appendChild(el('p', 'lf-scr-note', deathLine(game?.lastKiller?.by, game?.lastKiller?.type)));
 
-      const { foot } = goLine(host, 'death', 'Click anywhere to try again', () => {
+      const { foot } = goLine(host, 'death', padify('Click anywhere to try again'), () => {
         if (typeof h.onContinue === 'function') h.onContinue();
       });
       page.appendChild(el('p', 'lf-scr-note', 'You wake at the last lit lamp, oil at least 60.'));
@@ -618,7 +620,7 @@ export function createScreens(root, handlers) {
       page.appendChild(rail);
 
       const quit = () => { if (typeof h.onQuit === 'function') h.onQuit(); };
-      const { foot } = goLine(page, 'results', 'Click anywhere to go on', hasNext ? () => { if (typeof h.onNext === 'function') h.onNext(); } : quit);
+      const { foot } = goLine(page, 'results', padify('Click anywhere to go on'), hasNext ? () => { if (typeof h.onNext === 'function') h.onNext(); } : quit);
       if (hasNext) foot.appendChild(link('Back to the surface', 'lf-scr-side', quit));
     });
     fitResults();

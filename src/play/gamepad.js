@@ -41,14 +41,20 @@ export function padStep(state, pad, dt, o = {}) {
 // ---- prompts follow the last device used ----
 export const device = { last: 'kbm' };
 export function noteDevice(d) { device.last = d; }
-/** Rewrites key prompts for the pad when the pad was the last thing touched. */
+/** Rewrites key prompts for the pad or the touch buttons when that was the last thing used. */
 export function padify(text, d = device.last) {
+  if (d === 'touch') return text
+    .replace('Hold Space or the right button', 'Hold DUCK').replace('Hold Space or right mouse', 'Hold DUCK').replace('Hold Space', 'Hold DUCK').replace('HOLD SPACE TO DUCK', 'HOLD DUCK')
+    .replace('Mouse to aim', 'Slide to turn and aim').replace('Left click to fire', 'Tap to fire')
+    .replace('Flare the lamp with Q', 'Flare the lamp with FLARE').replace('Q to flare the lamp', 'FLARE burns them back')
+    .replace('Hold E to shutter it', 'Hold HOOD to hide').replace('Hold E', 'Hold HOOD').replace(' \u00b7 Esc to pause', '')
+    .replace('Click anywhere', 'Tap anywhere').replace(' (Esc)', '').replace('(Q)', '(FLARE)');
   if (d !== 'pad') return text;
   return text
-    .replace('Hold Space or the right button', 'Hold LT').replace('Hold Space or right mouse', 'Hold LT')
+    .replace('Hold Space or the right button', 'Hold LT').replace('Hold Space or right mouse', 'Hold LT').replace('Hold Space', 'Hold LT').replace('HOLD SPACE', 'HOLD LT')
     .replace('Mouse to aim', 'Right stick to aim').replace('Left click to fire', 'RT to fire')
     .replace('Flare the lamp with Q', 'Flare the lamp with X').replace('Q to flare the lamp', 'X to flare the lamp')
-    .replace('Esc to pause', 'Start to pause');
+    .replace('Esc to pause', 'Start to pause').replace('(Q)', '(X)').replace('(Esc)', '(Start)');
 }
 
 /** Reads the first connected pad each frame and drives the game through the same calls as the mouse and keys. */

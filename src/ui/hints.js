@@ -1,9 +1,10 @@
 // One-time contextual hints (each shown once per save), bottom centre, period voice.
 import { LESSON_TEXT } from '../core/lessons.js';
-import { padify } from '../play/gamepad.js';
+import { padify, device } from '../play/gamepad.js';
 const KEY = 'lanternfall.hints';
 const TEXT = {
   ...LESSON_TEXT,
+  touch: 'Slide your thumb to turn and aim. Tap to fire.',
   shutter: 'Hold E to hood the lamp. In the black they lose you, until you must breathe.',
   empty: 'Hold Space or the right button to duck behind the cart and reload.',
   gutter: 'The lamp is guttering. In the dark they run.',
@@ -67,6 +68,7 @@ export function createHints(root) {
       else if (ev.type === 'spawn' && ev.enemyType === 'foreman') show('foreman');
     },
     update(game) {
+      if (device.last === 'touch') show('touch');
       if (game.player.ammo === 0) show('empty');
       if (game.enemies.some((e) => e.alive) && game.player.dark > 0.25) show('shutter');
       stick('brazier', game.phase === 'stop' && !!(game.braziers && game.braziers.length));

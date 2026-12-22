@@ -145,6 +145,11 @@ export function createShooter(ctx) {
   }
 
   function shoot() {
+    const base = mouse.ndc.clone(), to = ctx.assist?.(); // touch: a near miss by thumb goes to the body beside it
+    if (to) mouse.ndc.set(to[0], to[1]);
+    try { pull(); } finally { mouse.ndc.copy(base); }
+  }
+  function pull() {
     bakedAt = 0; // the click reads this frame's pose
     const p = ctx.run.game.player;
     if (p.duck > 0 || input.duckKey || input.duckMouse) return refuse(p.duck > 0.5 ? 'Stand up to fire' : '');

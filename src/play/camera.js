@@ -8,7 +8,7 @@ import { TURN_YAW, TURN_PITCH, cartSway } from './cart_motion.js';
 
 const tmpLook = new THREE.Vector3();
 const TURN_RATE = 3.5; // rad/s: a half turn takes about a second
-export function placeCamera(run, dt, { camera, mouse, settings }) {
+export function placeCamera(run, dt, { camera, mouse, settings, turn: aimTurn = { x: settings.turn, y: settings.turn } }) {
   const g = run.game;
   const p = G.playerPos(g);
   // the cart's motion, eased in and out so it does not snap at a stop
@@ -40,8 +40,8 @@ export function placeCamera(run, dt, { camera, mouse, settings }) {
   run.aim.x += (mouse.ndc.x - run.aim.x) * k;
   run.aim.y += (mouse.ndc.y - run.aim.y) * k;
   run.punch = Math.max(0, (run.punch || 0) - dt * 7);
-  camera.rotateY(-run.aim.x * TURN_YAW * settings.turn);
-  camera.rotateX(run.aim.y * TURN_PITCH * settings.turn + (settings.calmMotion ? 0 : run.punch * run.punch * 0.018));
+  camera.rotateY(-run.aim.x * TURN_YAW * aimTurn.x);
+  camera.rotateX(run.aim.y * TURN_PITCH * aimTurn.y + (settings.calmMotion ? 0 : run.punch * run.punch * 0.018));
   camera.translateX(run.sway.x);
   // P4 (4): a grabber on the cart front edge tilts the cart 4 degrees toward its side, with a shake, until it is gone
   const gr = g.enemies.find((e) => e.alive && e.type === 'grabber' && e.state === 'windup');

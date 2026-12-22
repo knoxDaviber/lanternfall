@@ -4,5 +4,5 @@ export function startAim({ lock, setAim, width, height, run, input }) {
   lock();
   setAim(width / 2, height / 2);
   if (run) { run.aim = { x: 0, y: 0 }; run.grabTilt = 0; }
-  if (input) for (const k of ['duck', 'duckKey', 'duckMouse', 'duckPad', 'duckTouch', 'flare', 'shut']) input[k] = false;
+  if (input) for (const k of ['duck', 'duckKey', 'duckMouse', 'duckPad', 'duckTouch', 'shutTouch', 'flare', 'shut', 'shutKey']) input[k] = false;
 }

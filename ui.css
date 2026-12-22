@@ -870,10 +870,31 @@
 .lf-scr-wait::before { content: ''; display: inline-block; width: .5em; height: .8em; margin-right: .6em; border-radius: 50% 50% 50% 50% / 70% 70% 30% 30%; background: #ffb865; animation: lf-flame 1.1s ease-in-out infinite alternate; }
 @keyframes lf-flame { from { transform: scale(1, .85) translateX(-1px); } to { transform: scale(.85, 1.1) translateX(1px); } }
 
-/* touch: the HUD steps in from the corners so the 64 px buttons (src/play/touch.js) never cover it */
-body.lf-touch .lf-oil, body.lf-touch .lf-chapter { left: 96px; }
-body.lf-touch .lf-ammo { right: 96px; }
+/* touch (src/play/touch.js): buttons down the left side, the HUD steps clear of them and of the notch */
+body.lf-touch { touch-action: manipulation; overscroll-behavior: none; -webkit-touch-callout: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+body.lf-touch #view { touch-action: none; }
+body.lf-touch .lf-oil { left: calc(124px + env(safe-area-inset-left)); }
+body.lf-touch .lf-chapter { left: calc(136px + env(safe-area-inset-left)); }
+body.lf-touch .lf-ammo, body.lf-touch .lf-score { right: calc(var(--lf-margin) + env(safe-area-inset-right)); }
 body.lf-touch .lf-menuhint { display: none; }
+.lf-tb { position: fixed; inset: 0; z-index: 210; pointer-events: none; }
+.lf-tb-probe { position: fixed; visibility: hidden; pointer-events: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.lf-tb-btn { position: absolute; display: none; align-items: center; justify-content: center; box-sizing: border-box; margin: 0; padding: 0; border: 2px solid rgba(217, 207, 191, .55); border-radius: 50%; background: rgba(11, 8, 6, .45); color: #d9cfbf; font: 14px var(--lf-sc, 'IM Fell English SC', serif); letter-spacing: .06em; opacity: .7; touch-action: none; }
+.lf-tb-duck { font-size: 20px; }
+.lf-tb-pause, .lf-tb-full { border-radius: 2px; border-width: 1px; }
+.lf-tb.play .lf-tb-btn:not([hidden]), .lf-tb .lf-tb-full:not([hidden]) { display: flex; }
+.lf-tb .lf-tb-full { pointer-events: auto; touch-action: manipulation; }
+/* in the menus it moves to the free corner, off the headings */
+.lf-tb:not(.play) .lf-tb-full { left: auto !important; right: calc(16px + env(safe-area-inset-right)); }
+body.lf-touch:has(.lf-scr-layer--on .lf-res) .lf-tb-full { display: none !important; }
+body.lf-touch .lf-scr-sound { right: 76px !important; }
+.lf-tb-btn.on { opacity: 1; background: #ffae3b; border-color: #ffae3b; color: #1b1410; }
+.lf-tb-rotate, .lf-tb-tip { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; padding: 2em; box-sizing: border-box; background: #0b0806; color: #d9cfbf; font: 24px/1.4 var(--lf-serif, 'IM Fell English', serif); text-align: center; }
+.lf-tb-rotate { z-index: 205; }
+.lf-tb-tip { z-index: 220; background: rgba(11, 8, 6, .94); }
+.lf-tb-tip p { margin: .3em 0; }
+.lf-tb-ok, .lf-tb-tip b { color: #ffae3b; font-weight: normal; }
+.lf-tb-rotate.on, .lf-tb-tip.on { display: flex; }
 
 /* B2: the large line, same place on notice, death and results; and the loading flame */
 .lf-clickon { position: fixed; z-index: 2; right: 6vw; bottom: 9vh; display: flex; flex-direction: column; align-items: center; gap: 14px; }

@@ -181,13 +181,16 @@ const shooter = createShooter({
   get run() { return run; }, mouse, input, camera, audio, fb,
   dispatch: (events) => dispatch(events),
   refuse: (text, sound) => flow.refuse(text, sound),
+  assist: () => touch?.assist(),
 });
 const { pick, pickTargets } = shooter;
+let touch = null; // set below on phones and tablets
 const pollPad = createGamepad({ input, confirm: () => screens.confirm(), near: padNear, paused: () => flow.paused, pause: () => flow.togglePause(), moveAim: (dx, dy) => flow.setAim(mouse.x + dx, mouse.y + dy), fire: () => shooter.shoot(), flare: () => flow.wantFlare() });
 const flow = createFlow({ canvas, mouse, settings, input, audio, fb, hud, shooter, screens, get run() { return run; }, get loading() { return loading; } });
 const { setPaused, grabMouse, setAim, startAim } = flow;
-installTouch({ canvas, camera, THREE, input, flow, shooter, audio, hasRun: () => !!run });
-const placeCamera = (dt) => placeCam(run, dt, { camera, mouse, settings });
+const playing = () => !!run && !loading && !flow.paused && run.game.phase !== 'dead' && run.game.phase !== 'complete' && !uiRoot.querySelector('.lf-scr-layer--on');
+touch = installTouch({ camera, THREE, input, mouse, settings, flow, shooter, audio, near: padNear, playing, hasRun: () => !!run });
+const placeCamera = (dt) => placeCam(run, dt, { camera, mouse, settings, turn: touch?.turn() });
 
 // Title backdrop: the dead town drifting past in the rain, a few eyes in the dark, no lantern.
 let attract = null;
@@ -789,6 +792,7 @@ function tick(now) {
     let steps = 0;
     while (acc >= STEP && steps < 5) {
       input.duck = input.duckKey || input.duckMouse || !!input.duckPad || !!input.duckTouch;
+      input.shut = !!(input.shutKey || input.shutTouch);
       input.view = viewCone();
       const r = G.updateGame(run.game, STEP, input);
       run.game = r.game;
@@ -809,6 +813,7 @@ function tick(now) {
     actionFeedback();
     warnThreats();
   }
+  touch?.update();
   vmScene.visible = !!run; // no hands over the title backdrop
   safe('music', () => audio.music?.(musicIn(), dt, settings.music));
   if (!run && attract) safe('attract', () => updateAttract(dt));
@@ -850,7 +855,7 @@ function tick(now) {
     hud.life?.(shout > 0, settings.calmFlash);
     if (lanternLight && shout > 0) lanternLight.intensity *= 1 + 1.6 * Math.max(0, shout - 0.6);
     if (lanternLight) { lanternLight.position.set(settings.hand ? 0.45 : -0.45, 0.2 - 0.15 * g.player.duck, 0.55); vmGlow.intensity = lanternLight.intensity * 0.02; vmKey.intensity = g.player.oil > 0 && !g.player.shut ? 3 * Math.min(1, lanternLight.intensity / 50) : 0; } // claude: light from just behind the shoulder, no blow-out at arm's length
-    safe('cart', () => cart.update(run.aim, settings.turn, g.player.duck, run.sway?.roll));
+    safe('cart', () => cart.update(run.aim, touch?.turn() ?? settings.turn, g.player.duck, run.sway?.roll));
     if (vmCam.aspect !== camera.aspect) { vmCam.aspect = camera.aspect; vmCam.updateProjectionMatrix(); }
     hud.update(g, run.def);
     safe('drops', markDrops);
@@ -934,4 +939,4 @@ requestAnimationFrame(frame);
 screens.showTitle?.();
 startAttract();
 loadEl.hidden = true;
-window.__lf = { screens, get run() { return run; }, mods: { createActors, createFx, createBossView, createSetPieces, makeRing }, scene, startChapter, loadRun, continueRun, step(ms) { manual = true; tick(last + ms); }, resume() { manual = false; last = performance.now(); }, stage, vm, THREE, G, dispatch, hints, audio, pick, pickTargets, shoot: () => shooter.shoot(), placeCamera, mouse, setPaused, zones: showZones }; // debug handle
+window.__lf = { screens, get touch() { return touch; }, get run() { return run; }, mods: { createActors, createFx, createBossView, createSetPieces, makeRing }, scene, startChapter, loadRun, continueRun, step(ms) { manual = true; tick(last + ms); }, resume() { manual = false; last = performance.now(); }, stage, vm, THREE, G, dispatch, hints, audio, pick, pickTargets, shoot: () => shooter.shoot(), placeCamera, mouse, setPaused, zones: showZones }; // debug handle
